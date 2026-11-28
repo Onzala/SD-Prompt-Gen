@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   PersonStanding, X, Download, Square, Sparkles, AlertCircle, FlaskConical, Info, Palette, ScanSearch, Brush, Plus,
-  ImageIcon,
+  ImageIcon, PackageOpen,
 } from 'lucide-react';
 import PoseWearLibrary from './PoseWearLibrary';
 import ImageSlot from './ImageSlot';
 import type { NaiImportRequest } from '../types';
 import NovelAIStudio from './NovelAIStudio';
+import { zipSync, strToU8 } from 'fflate';
 import { preparePoseWearReference, referenceName, type SelectedPoseWearReference } from '../services/posewear';
 import {
   ASPECT_RATIOS, IMAGE_MODELS, MAX_STYLE_REFS, analyzeArtStyle, fileToScaledDataUrl, generatePoseImage, restyleImage,
@@ -196,14 +197,43 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     });
   };
 
+  const fileBase = (entry: ResultEntry) =>
+    `pose-${entry.kind}-${new Date(entry.id).toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
+  const imageExt = (dataUrl: string) => dataUrl.match(/^data:image\/(\w+)/)?.[1]?.replace('jpeg', 'jpg') ?? 'png';
+
   const download = (entry: ResultEntry) => {
     if (!entry.image) return;
-    const ext = entry.image.match(/^data:image\/(\w+)/)?.[1]?.replace('jpeg', 'jpg') ?? 'png';
     const a = document.createElement('a');
     a.href = entry.image;
-    a.download = `pose-${entry.kind}-${new Date(entry.id).toISOString().replace(/[:.]/g, '-').slice(0, 19)}.${ext}`;
+    a.download = `${fileBase(entry)}.${imageExt(entry.image)}`;
     a.click();
   };
+
+  // 打包下載：所有有圖的結果＋每張的參數文字檔，壓成一個 zip
+  const downloadAll = () => {
+    const withImage = results.filter(r => r.image);
+    if (!withImage.length) return;
+    const files: Record<string, Uint8Array> = {};
+    for (const entry of [...withImage].reverse()) {
+      const base = fileBase(entry);
+      const b64 = entry.image!.split(',')[1] ?? '';
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      files[`${base}.${imageExt(entry.image!)}`] = bytes;
+      const info = [entry.usedModel, entry.seed != null ? `seed: ${entry.seed}` : '', entry.text ?? ''].filter(Boolean).join('\n');
+      if (info) files[`${base}.txt`] = strToU8(info);
+    }
+    // 圖片本身已壓縮，用 level 0 只打包不再壓，速度最快
+    const zipped = zipSync(files, { level: 0 });
+    const url = URL.createObjectURL(new Blob([zipped as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `images-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.zip`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+  const imageCount = results.filter(r => r.image).length;
 
   const tabs: { id: PoseMode; label: string }[] = [
     { id: 'library', label: '素材庫' },
@@ -400,7 +430,14 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
         <h2 id="pose-result-title" className="card-title">
           <ImageIcon size={15} className="text-sky-300" /> 生成結果
         </h2>
-        {results.length > 0 && <span className="text-[11px] text-slate-500">{results.length} 張</span>}
+        <div className="flex items-center gap-2">
+          {results.length > 0 && <span className="text-[11px] text-slate-500">{results.length} 張</span>}
+          {imageCount > 1 && (
+            <button type="button" onClick={downloadAll} className="btn-ghost h-8" title="所有圖片和參數打包成一個 zip">
+              <PackageOpen size={13} /> 打包下載（{imageCount}）
+            </button>
+          )}
+        </div>
       </div>
         <div className="space-y-3 px-4 pb-4" aria-live="polite">
           {!loading && !error && !warning && results.length === 0 && (
