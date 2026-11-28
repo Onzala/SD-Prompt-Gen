@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   PersonStanding, X, Download, Square, Sparkles, AlertCircle, FlaskConical, Info, Palette, ScanSearch, Brush, Plus,
-  ImageIcon, PackageOpen,
+  ImageIcon, PackageOpen, Expand,
 } from 'lucide-react';
 import PoseWearLibrary from './PoseWearLibrary';
 import ImageSlot from './ImageSlot';
 import type { NaiImportRequest } from '../types';
 import NovelAIStudio from './NovelAIStudio';
+import ImageViewer from './ImageViewer';
 import { zipSync, strToU8 } from 'fflate';
 import { preparePoseWearReference, referenceName, type SelectedPoseWearReference } from '../services/posewear';
 import {
@@ -234,6 +235,13 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   };
   const imageCount = results.filter(r => r.image).length;
+  // 全螢幕看圖
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const viewable = results.filter(r => r.image);
+  const openViewer = (entry: ResultEntry) => {
+    const i = viewable.findIndex(r => r.id === entry.id);
+    if (i >= 0) setViewerIndex(i);
+  };
 
   const tabs: { id: PoseMode; label: string }[] = [
     { id: 'library', label: '素材庫' },
@@ -479,7 +487,13 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
               {active.image && (
                 <figure className="space-y-2">
                   <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_96px]">
-                    <img src={active.image} alt="生成的姿勢圖" className="max-h-[70vh] lg:max-h-[calc(100vh-16rem)] w-full rounded-xl bg-slate-950 object-contain" />
+                    <button type="button" onClick={() => openViewer(active)} title="點擊放大檢視"
+                      className="group relative block w-full cursor-zoom-in overflow-hidden rounded-xl">
+                      <img src={active.image} alt="生成的姿勢圖" className="max-h-[70vh] lg:max-h-[calc(100vh-16rem)] w-full rounded-xl bg-slate-950 object-contain" />
+                      <span className="absolute right-2 top-2 flex items-center gap-1 rounded-lg bg-black/55 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                        <Expand size={12} /> 放大
+                      </span>
+                    </button>
                     {characterImage && (
                       <div className="hidden sm:block">
                         <p className="mb-1 text-[10px] text-slate-500">對照：A 角色圖</p>
@@ -525,6 +539,15 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
           )}
         </div>
     </section>
+    {viewerIndex !== null && viewable.length > 0 && (
+      <ImageViewer
+        images={viewable.map(r => r.image!)}
+        index={Math.min(viewerIndex, viewable.length - 1)}
+        onIndexChange={i => { setViewerIndex(i); setActiveId(viewable[i].id); }}
+        onClose={() => setViewerIndex(null)}
+        onDownload={i => download(viewable[i])}
+      />
+    )}
     </div>
   );
 }
