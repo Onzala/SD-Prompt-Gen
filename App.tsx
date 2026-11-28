@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles, Send, History as HistoryIcon, Lightbulb, Square, RefreshCw, AlertCircle, CheckCircle2,
-  KeyRound, ShieldAlert, SlidersHorizontal, Palette, X, Wand2, ArrowUpRight, Images, Sun, Moon, Wand, ImageIcon,
+  KeyRound, ShieldAlert, Palette, X, Wand2, ArrowUpRight, Images, Sun, Moon, ChevronRight, Wand, ImageIcon,
 } from 'lucide-react';
-import { GeminiModel, PromptFormat, HistoryItem, ModificationSuggestion } from './types';
+import { GeminiModel, PromptFormat, HistoryItem, ModificationSuggestion, type NaiImportRequest } from './types';
 import { generateSDPrompt, getRefinementSuggestions, getStoredApiKey, setStoredApiKey } from './services/geminiService';
 import ModelSelector from './components/ModelSelector';
 import FormatSelector from './components/FormatSelector';
@@ -40,6 +40,7 @@ const App: React.FC = () => {
   const [isStatsOpen, setIsStatsOpen] = useState(false);
 
   const [apiKey, setApiKey] = useState<string>(() => getStoredApiKey());
+  const [naiImport, setNaiImport] = useState<NaiImportRequest | null>(null);
   const [mode, setMode] = useState<'prompt' | 'image'>(() =>
     localStorage.getItem('sd_prompt_mode') === 'image' ? 'image' : 'prompt');
   useEffect(() => { localStorage.setItem('sd_prompt_mode', mode); }, [mode]);
@@ -172,6 +173,24 @@ const App: React.FC = () => {
         controller.abort();
       }
     }
+  };
+
+  // 送到 NovelAI 生圖頁：每段標籤串成一行；SD 格式的 (tag:1.2) 權重轉成 NovelAI 的 1.2::tag::
+  const handleSendToNovelAI = (positive: string, negative: string) => {
+    const toNai = (text: string) => {
+      const joined = text
+        .split('\n')
+        .map(line => line.trim().replace(/,+$/, ''))
+        .filter(Boolean)
+        .join(', ');
+      if (format === PromptFormat.NAI) return joined;
+      return joined
+        .replace(/(?<!\\)\(([^()]+?):\s*(\d*\.?\d+)\)/g, (_, tags, w) => `${w}::${tags.trim()}::`)
+        .replace(/(?<!\\)\(([^()]+?)(?<!\\)\)/g, (_, tags) => `1.1::${tags.trim()}::`);
+    };
+    setNaiImport({ positive: toNai(positive), negative: toNai(negative), nonce: Date.now() });
+    setMode('image');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleApplySuggestion = (suggestion: ModificationSuggestion) => {
@@ -336,17 +355,23 @@ const App: React.FC = () => {
               </div>
             )}
 
-            <div className="mt-4 flex items-center justify-between gap-3 border-t border-fg/[0.06] bg-fg/[0.015] px-4 py-3">
-              <span className={`chip ${isNai ? 'border-violet-500/30 bg-violet-500/10 text-violet-200' : 'border-sky-500/30 bg-sky-500/10 text-sky-200'}`}>
-                {isNai ? 'NovelAI {tag}' : 'SD (tag:1.2)'}
-              </span>
+            <div className="mt-4 flex flex-wrap items-end gap-2 border-t border-fg/[0.06] bg-fg/[0.015] px-4 py-3 sm:flex-nowrap">
+              <div className="min-w-0 basis-full sm:basis-auto sm:flex-1">
+                <div className="field-label">Gemini 模型</div>
+                <ModelSelector currentModel={model} onModelChange={setModel} disabled={loading} />
+              </div>
+              <ChevronRight size={14} className="mb-3.5 hidden shrink-0 text-slate-600 sm:block" aria-hidden="true" />
+              <div className="min-w-0 flex-1 sm:w-48 sm:flex-none">
+                <FormatSelector currentFormat={format} onFormatChange={setFormat} disabled={loading} />
+              </div>
+              <ChevronRight size={14} className="mb-3.5 hidden shrink-0 text-slate-600 sm:block" aria-hidden="true" />
               <button
                 type="button"
                 onClick={handleChatSubmit}
                 disabled={isSendDisabled}
                 className={loading
-                  ? 'btn h-10 bg-rose-500/90 px-5 text-sm text-white hover:bg-rose-500'
-                  : 'btn-primary h-10 px-5 text-sm'}
+                  ? 'btn h-11 shrink-0 bg-rose-500/90 px-5 text-sm text-white hover:bg-rose-500'
+                  : 'btn-primary h-11 shrink-0 px-5 text-sm'}
               >
                 {loading ? <Square size={14} fill="currentColor" /> : <Send size={15} />}
                 {loading ? '停止生成' : '生成提示詞'}
@@ -384,24 +409,8 @@ const App: React.FC = () => {
             )}
           </section>
 
-          {/* 2. 生成設定 */}
-          <section className="card" aria-labelledby="settings-title">
-            <div className="card-header">
-              <h2 id="settings-title" className="card-title">
-                <SlidersHorizontal size={15} className="text-sky-300" />
-                生成設定
-              </h2>
-            </div>
-            <div className="grid gap-4 px-4 pb-4 sm:grid-cols-2">
-              <div className="min-w-0">
-                <div className="field-label">Gemini 模型</div>
-                <ModelSelector currentModel={model} onModelChange={setModel} disabled={loading} />
-              </div>
-              <FormatSelector currentFormat={format} onFormatChange={setFormat} disabled={loading} />
-            </div>
-          </section>
 
-          {/* 3. 風格與參考 */}
+          {/* 2. 風格與參考 */}
           <section className="card" aria-labelledby="refs-title">
             <div className="card-header">
               <h2 id="refs-title" className="card-title">
@@ -441,7 +450,7 @@ const App: React.FC = () => {
         {/* 右欄：結果 */}
         <div ref={outputRef} className="flex min-w-0 scroll-mt-20 flex-col gap-5 lg:sticky lg:top-[4.75rem] lg:h-[calc(100vh-6.25rem)] lg:self-start">
           <div className="flex min-h-[420px] flex-1 flex-col lg:min-h-0">
-            <OutputDisplay content={generatedContent} loading={loading} format={format} />
+            <OutputDisplay content={generatedContent} loading={loading} format={format} onSendToNovelAI={handleSendToNovelAI} />
           </div>
 
           {/* AI 建議 */}
@@ -486,6 +495,7 @@ const App: React.FC = () => {
             setShowAdultReferences(enabled);
             if (!enabled) setPoseWearReferences(current => current.filter(entry => !entry.reference.adult));
           }}
+          naiImport={naiImport}
         />
       </div>
 

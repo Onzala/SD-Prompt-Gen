@@ -48,7 +48,7 @@ const FormatSelector: React.FC<FormatSelectorProps> = ({ currentFormat, onFormat
               }`}
             >
               <span className="truncate">{option.id === PromptFormat.SD ? 'SD' : 'NovelAI'}<span className="hidden 2xl:inline">{option.id === PromptFormat.SD ? ' (Stable Diffusion)' : ''}</span></span>
-              <span className={`hidden rounded px-1.5 py-0.5 font-mono text-[10px] font-medium xl:inline ${selected ? option.badge : 'bg-fg/5 text-slate-500'}`}>
+              <span className={`hidden rounded px-1.5 py-0.5 font-mono text-[10px] font-medium 2xl:inline ${selected ? option.badge : 'bg-fg/5 text-slate-500'}`}>
                 {option.syntax}
               </span>
             </button>

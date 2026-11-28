@@ -4,6 +4,7 @@ import {
   PersonStanding,
 } from 'lucide-react';
 import ImageSlot from './ImageSlot';
+import type { NaiImportRequest } from '../types';
 import PoseWearLibrary from './PoseWearLibrary';
 import NaiSyntaxGuide from './NaiSyntaxGuide';
 import { preparePoseWearReference, type SelectedPoseWearReference } from '../services/posewear';
@@ -25,6 +26,7 @@ interface Props {
   run: (kind: string, task: RunTask, needGemini: boolean) => void;
   stop: () => void;
   onResult: (result: { image: string; usedModel: string; text: string }, seed: number) => void;
+  importRequest?: NaiImportRequest | null;
 }
 
 type PoseMode = 'library' | 'upload' | 'text';
@@ -87,7 +89,7 @@ const PositionGrid = ({ x, y, onChange, disabled }: { x: number; y: number; onCh
   </div>
 );
 
-export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onShowAdultChange, busy, run, stop, onResult }: Props) {
+export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onShowAdultChange, busy, run, stop, onResult, importRequest }: Props) {
   const loading = busy !== null;
   // 金鑰
   const [token, setToken] = useState(() => getNovelAIToken());
@@ -103,6 +105,12 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const [qualityPreset, setQualityPreset] = useState('standard');
   const [negativePrompt, setNegativePrompt] = useState('');
   const [ucPreset, setUcPreset] = useState('heavy');
+  // 從「產生 Prompt」頁匯入
+  useEffect(() => {
+    if (!importRequest) return;
+    setPrompt(importRequest.positive);
+    if (importRequest.negative) setNegativePrompt(importRequest.negative);
+  }, [importRequest?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
   // 角色
   const [characters, setCharacters] = useState<NaiCharacter[]>([]);
   const [useCoords, setUseCoords] = useState(false);

@@ -54,3 +54,10 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
 }
+
+/** 從「產生 Prompt」頁送到 NovelAI 生圖頁的內容（nonce 每次送出都不同，用來觸發匯入） */
+export interface NaiImportRequest {
+  positive: string;
+  negative: string;
+  nonce: number;
+}

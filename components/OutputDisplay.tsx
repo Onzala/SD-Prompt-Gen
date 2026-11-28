@@ -1,11 +1,13 @@
 import React, { useState, useMemo } from 'react';
-import { Copy, Check, Terminal, Layers, Sparkles, ShieldAlert, Cpu } from 'lucide-react';
+import { Copy, Check, Terminal, Layers, Sparkles, ShieldAlert, Cpu, ImagePlay } from 'lucide-react';
 import { PromptFormat } from '../types';
 
 interface OutputDisplayProps {
   content: string;
   loading: boolean;
   format?: PromptFormat;
+  /** 把正面／負面提示詞送到 NovelAI 生圖頁 */
+  onSendToNovelAI?: (positive: string, negative: string) => void;
 }
 
 const SD_CATEGORIES = [
@@ -30,7 +32,7 @@ const NAI_CATEGORIES = [
 
 const COPIED_BTN = 'btn border border-emerald-500/40 bg-emerald-500/15 text-emerald-200';
 
-const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format = PromptFormat.SD }) => {
+const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format = PromptFormat.SD, onSendToNovelAI }) => {
   const [copiedType, setCopiedType] = useState<string | null>(null);
 
   // Parse positive prompt and negative prompt
@@ -132,6 +134,17 @@ const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format 
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {onSendToNovelAI && (
+            <button
+              type="button"
+              onClick={() => onSendToNovelAI(rawPositiveText || fullCleanText, negativeText)}
+              className="btn border border-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20"
+              title="把正面與負面提示詞帶到「產生圖片」頁的 NovelAI"
+            >
+              <ImagePlay size={13} />
+              送到 NovelAI 生圖
+            </button>
+          )}
           <button
             type="button"
             onClick={() => copyToClipboard(rawPositiveText || fullCleanText, 'positive')}

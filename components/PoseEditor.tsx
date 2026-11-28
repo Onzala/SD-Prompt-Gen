@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import PoseWearLibrary from './PoseWearLibrary';
 import ImageSlot from './ImageSlot';
+import type { NaiImportRequest } from '../types';
 import NovelAIStudio from './NovelAIStudio';
 import { preparePoseWearReference, referenceName, type SelectedPoseWearReference } from '../services/posewear';
 import {
@@ -21,6 +22,7 @@ interface Props {
   onNeedApiKey: () => void;
   showAdult: boolean;
   onShowAdultChange: (enabled: boolean) => void;
+  naiImport?: NaiImportRequest | null;
 }
 
 interface ResultEntry extends PoseEditResult {
@@ -70,7 +72,7 @@ function StyleRefs({ images, onChange, disabled }: { images: string[]; onChange:
   );
 }
 
-export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowAdultChange }: Props) {
+export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowAdultChange, naiImport }: Props) {
   const [characterImage, setCharacterImage] = useState<string | null>(null);
   const [styleRefs, setStyleRefs] = useState<string[]>([]);
   const [styleDescription, setStyleDescription] = useState('');
@@ -89,6 +91,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const [results, setResults] = useState<ResultEntry[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [engine, setEngine] = useState<Engine>('gemini');
+  useEffect(() => { if (naiImport) setEngine('novelai'); }, [naiImport?.nonce]);
   // 服裝（素材庫）
   const [outfitSel, setOutfitSel] = useState<SelectedPoseWearReference[]>([]);
   const abortRef = useRef<AbortController | null>(null);
@@ -249,6 +252,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
             run={run}
             stop={stop}
             onResult={(res, seed) => pushResult(res, 'nai', seed)}
+            importRequest={naiImport}
           />
         ) : (<>
         <div>
