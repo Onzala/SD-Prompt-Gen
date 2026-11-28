@@ -168,6 +168,62 @@ export const NAI_SIZE_PRESETS = [
 // Opus 方案免 Anlas 的條件：面積不超過 1024×1024、步數 28 以下、一次一張（Precise Reference 另計）
 export const isOpusFree = (width: number, height: number, steps: number) => width * height <= 1024 * 1024 && steps <= 28;
 
+// ==========================================
+// Anlas 估算
+// 官方沒有公開公式；以下是 NovelAI 網頁版使用、社群整理出的公式（V3 之後通用），
+// 實際扣點可能有 ±1 的誤差。Precise Reference 依官方文件每張 +5。
+// ==========================================
+export interface NaiCostEstimate {
+  generation: number;   // 生圖本身
+  references: number;   // Precise Reference
+  total: number;
+  opusFree: boolean;    // 生圖部分符合 Opus 免費條件
+}
+
+export const estimateAnlas = (opts: {
+  width: number;
+  height: number;
+  steps: number;
+  img2imgStrength?: number; // 有底圖時才傳
+  referenceCount: number;
+  opus: boolean;
+}): NaiCostEstimate => {
+  const pixels = opts.width * opts.height;
+  const base = Math.ceil(2.951823174884865e-6 * pixels + 5.753298233447344e-7 * pixels * opts.steps);
+  let generation = opts.img2imgStrength != null
+    ? Math.max(Math.ceil(base * opts.img2imgStrength), 2)
+    : Math.max(base, 2);
+  // Opus 免費：一次一張、沒有底圖、面積 ≤ 1024×1024、步數 ≤ 28
+  const opusFree = opts.opus && opts.img2imgStrength == null && isOpusFree(opts.width, opts.height, opts.steps);
+  if (opusFree) generation = 0;
+  const references = opts.referenceCount * 5;
+  return { generation, references, total: generation + references, opusFree };
+};
+
+// ==========================================
+// 使用者的 NovelAI 方案（用來決定估算是否套用 Opus 免費）
+// 註：api.novelai.net 的 CORS 只允許 https://novelai.net，其他網站讀不到帳號資料與剩餘 Anlas，
+// 所以改由使用者自己選方案。
+// ==========================================
+const PLAN_STORAGE = 'sd_prompt_nai_plan';
+export type NaiPlan = 'opus' | 'other';
+
+export const getNaiPlan = (): NaiPlan => {
+  try {
+    return localStorage.getItem(PLAN_STORAGE) === 'other' ? 'other' : 'opus';
+  } catch {
+    return 'opus';
+  }
+};
+
+export const setNaiPlan = (plan: NaiPlan) => {
+  try {
+    localStorage.setItem(PLAN_STORAGE, plan);
+  } catch {
+    /* 無痕模式等情況可能無法寫入 */
+  }
+};
+
 export interface NaiCharacter {
   prompt: string;
   uc: string;

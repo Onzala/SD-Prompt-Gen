@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Sparkles, Square, KeyRound, Eye, EyeOff, Plus, Trash2, ScanSearch, Users, ImageIcon, Settings2, Info, Dices, Wand2, Shirt,
+  Sparkles, Square, KeyRound, Coins, ExternalLink, Eye, EyeOff, Plus, Trash2, ScanSearch, Users, ImageIcon, Settings2, Info, Dices, Wand2, Shirt,
   PersonStanding,
 } from 'lucide-react';
 import ImageSlot from './ImageSlot';
@@ -11,7 +11,7 @@ import { preparePoseWearReference, type SelectedPoseWearReference } from '../ser
 import { decomposeImageForNovelAI, hasCJK, poseToDanbooruTags, textToDanbooruTags, type PoseSource } from '../services/poseEditService';
 import {
   NAI_MODELS, NAI_NOISE_SCHEDULES, NAI_SAMPLERS, NAI_SIZE_PRESETS, buildNaiPrompts, defaultNoiseSchedule, defaultPreferSameOutfit,
-  generateNovelAIImage, getNovelAIToken, gridLabel, isOpusFree, modelCaps, qualityPresets, referenceDescription, setNovelAIToken,
+  estimateAnlas, getNaiPlan, setNaiPlan, naiVersion, type NaiPlan, generateNovelAIImage, getNovelAIToken, gridLabel, isOpusFree, modelCaps, qualityPresets, referenceDescription, setNovelAIToken,
   snapToGrid, ucPresets, type NaiCharacter, type NaiReference, type NaiReferenceMode,
 } from '../services/novelaiService';
 
@@ -93,6 +93,9 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const loading = busy !== null;
   // 金鑰
   const [token, setToken] = useState(() => getNovelAIToken());
+  // 我的方案（決定估算是否套用 Opus 免費）
+  const [plan, setPlan] = useState<NaiPlan>(() => getNaiPlan());
+  const changePlan = (next: NaiPlan) => { setPlan(next); setNaiPlan(next); };
   const [tokenDraft, setTokenDraft] = useState('');
   const [showToken, setShowToken] = useState(false);
   // 模型
@@ -157,6 +160,13 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const sizeKey = `${width}x${height}`;
   const presetMatch = NAI_SIZE_PRESETS.find(p => p.width === width && p.height === height);
   const free = isOpusFree(width, height, medium ? 14 : steps);
+  const referenceCount = (refImage ? 1 : 0) + (hasOutfit && caps.outfitReference ? 1 : 0);
+  const costFor = (opus: boolean) => estimateAnlas({
+    width, height, steps: medium ? 14 : steps,
+    img2imgStrength: img2img ? img2imgStrength : undefined,
+    referenceCount, opus,
+  });
+  const cost = costFor(plan === 'opus');
   const refCount = (refImage ? 1 : 0) + (hasOutfit && caps.outfitReference ? 1 : 0);
 
   useEffect(() => {
@@ -681,7 +691,32 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
         </span>
       </p>
 
-      <div className="-mx-4 -mb-4 flex items-center justify-end gap-3 border-t border-fg/[0.06] bg-fg/[0.015] px-4 py-3">
+      <div className="-mx-4 -mb-4 flex flex-wrap items-center justify-end gap-3 border-t border-fg/[0.06] bg-fg/[0.015] px-4 py-3">
+        <div className="mr-auto min-w-0 space-y-0.5 text-[11px] leading-relaxed">
+          <div className="flex flex-wrap items-center gap-1.5 text-slate-300" title="依 NovelAI 網頁版的計算方式估算，實際扣點可能差 1 左右">
+            <Coins size={13} className="shrink-0 text-amber-400" />
+            <span>
+              預估 <b className="text-sm text-fg">{cost.total}</b> Anlas
+              {cost.opusFree && <span className="text-emerald-300">（Opus 免費{cost.references ? `，Precise Reference +${cost.references}` : ''}）</span>}
+              {!cost.opusFree && cost.references > 0 && <span className="text-slate-500">（生圖 {cost.generation}＋參考圖 {cost.references}）</span>}
+            </span>
+            <select value={plan} onChange={e => changePlan(e.target.value as NaiPlan)} aria-label="我的 NovelAI 方案"
+              className="rounded-md border border-fg/[0.08] bg-slate-950/60 px-1.5 py-0.5 text-[11px] text-slate-300">
+              <option value="opus">我的方案：Opus</option>
+              <option value="other">我的方案：Tablet／Scroll</option>
+            </select>
+          </div>
+          <div className="text-slate-500">
+            剩餘 Anlas 請到{' '}
+            <a href="https://novelai.net/image" target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-sky-300 hover:underline">
+              NovelAI 網站 <ExternalLink size={10} />
+            </a>
+            {' '}查看（NovelAI 不允許其他網站讀取帳號餘額）。
+          </div>
+          {naiVersion(model).startsWith('5') && (
+            <div className="text-slate-500">V5 在 Opus 也有用量上限，超過後每張都會扣 Anlas，這裡無法得知剩餘額度。</div>
+          )}
+        </div>
         <button type="button" onClick={loading ? stop : handleGenerate} disabled={!loading && !canGenerate}
           className={loading ? 'btn h-10 bg-rose-500/90 px-5 text-sm text-white hover:bg-rose-500' : 'btn-primary h-10 px-5 text-sm'}>
           {loading ? <Square size={14} fill="currentColor" /> : <Sparkles size={15} />}
