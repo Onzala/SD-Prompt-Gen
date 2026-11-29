@@ -22,6 +22,12 @@ export interface DanbooruArtist {
   postCount?: number;  // Verified post count on Danbooru
 }
 
+// 混合畫師：tag 為 Danbooru 規範標籤，weight 為權重（1 = 原始權重）
+export interface ArtistPick {
+  tag: string;
+  weight: number;
+}
+
 export interface PromptResponse {
   markdown: string;
   rawText: string;
@@ -40,7 +46,8 @@ export interface HistoryItem {
   model: GeminiModel | string;
   hasImage: boolean;
   format?: PromptFormat;
-  artist?: string;
+  artist?: string;          // 舊版單一畫師紀錄
+  artists?: ArtistPick[];   // 混合畫師
   poseWearReferences?: PoseWearReference[];
 }
 

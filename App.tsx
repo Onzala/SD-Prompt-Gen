@@ -3,7 +3,7 @@ import {
   Sparkles, Send, History as HistoryIcon, Lightbulb, Square, RefreshCw, AlertCircle, CheckCircle2,
   KeyRound, ShieldAlert, Palette, X, Wand2, ArrowUpRight, Images, ChevronRight, Wand, ImageIcon,
 } from 'lucide-react';
-import { GeminiModel, PromptFormat, HistoryItem, ModificationSuggestion, type NaiImportRequest } from './types';
+import { ArtistPick, GeminiModel, PromptFormat, HistoryItem, ModificationSuggestion, type NaiImportRequest } from './types';
 import { generateSDPrompt, getRefinementSuggestions, getStoredApiKey, setStoredApiKey } from './services/geminiService';
 import ModelSelector from './components/ModelSelector';
 import FormatSelector from './components/FormatSelector';
@@ -24,7 +24,9 @@ const STOPPED_MESSAGE = '已停止生成。';
 const App: React.FC = () => {
   const [model, setModel] = useState<GeminiModel | string>(GeminiModel.FLASH_LITE_LATEST);
   const [format, setFormat] = useState<PromptFormat>(PromptFormat.SD);
-  const [selectedArtist, setSelectedArtist] = useState<string | null>(null);
+  const [selectedArtists, setSelectedArtists] = useState<ArtistPick[]>([]);
+  const hasArtist = selectedArtists.length > 0;
+  const artistLabel = selectedArtists.map(p => p.tag).join(' + ');
   const [inputText, setInputText] = useState('');
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [poseWearReferences, setPoseWearReferences] = useState<SelectedPoseWearReference[]>([]);
@@ -99,7 +101,7 @@ const App: React.FC = () => {
   const handleGenerate = async (customText?: string) => {
     if (abortControllerRef.current) return;
     const textToUse = customText || inputText;
-    if (!textToUse.trim() && !selectedImage && !selectedArtist && !poseWearReferences.length) {
+    if (!textToUse.trim() && !selectedImage && !hasArtist && !poseWearReferences.length) {
       setError("請提供文字描述、參考圖片、素材庫參考或畫師風格。");
       return;
     }
@@ -127,7 +129,7 @@ const App: React.FC = () => {
         selectedImage,
         model,
         format,
-        selectedArtist,
+        selectedArtists,
         controller.signal,
         references,
       );
@@ -146,7 +148,7 @@ const App: React.FC = () => {
         model: model,
         hasImage: !!selectedImage || references.length > 0,
         format: format,
-        artist: selectedArtist || undefined,
+        artists: hasArtist ? selectedArtists : undefined,
         poseWearReferences: poseWearReferences.length ? poseWearReferences.map(entry => entry.reference) : undefined,
       };
       setHistory(prev => [newItem, ...prev].slice(0, 50));
@@ -203,19 +205,19 @@ const App: React.FC = () => {
   const handleChatSubmit = () => {
     if (loading) {
       handleStop();
-    } else if (inputText.trim() || selectedImage || selectedArtist || poseWearReferences.length) {
+    } else if (inputText.trim() || selectedImage || hasArtist || poseWearReferences.length) {
       handleGenerate();
     }
   };
 
   // 判斷按鈕是否應該禁用
-  const isSendDisabled = !loading && !inputText.trim() && !selectedImage && !selectedArtist && !poseWearReferences.length;
+  const isSendDisabled = !loading && !inputText.trim() && !selectedImage && !hasArtist && !poseWearReferences.length;
   const isNai = format === PromptFormat.NAI;
 
   const placeholder = selectedImage
     ? '圖片已就緒，可直接生成讓 AI 解析並提取標籤，或在此補充修改指示…'
-    : selectedArtist
-      ? `已指定畫師風格【${selectedArtist}】，描述你想畫的主題（例如：雨夜街頭的白髮貓耳少女）…`
+    : hasArtist
+      ? `已指定畫師風格【${artistLabel}】，描述你想畫的主題（例如：雨夜街頭的白髮貓耳少女）…`
       : isNai
         ? '描述動漫場景或角色構想（例如：教室窗邊的黑長直水手服少女，夕陽微光，唯美氛圍）…'
         : '描述你的創意或畫面需求（例如：賽博龐克風格的機械女刺客，霓虹光影，細緻人體細節）…';
@@ -327,13 +329,13 @@ const App: React.FC = () => {
             </div>
 
             {/* 已套用的條件 */}
-            {(selectedArtist || poseWearReferences.length > 0) && (
+            {(hasArtist || poseWearReferences.length > 0) && (
               <div className="flex flex-wrap gap-1.5 px-4 pt-3">
-                {selectedArtist && (
+                {hasArtist && (
                   <span className="chip border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-200">
                     <Palette size={11} />
-                    <span className="font-mono">{selectedArtist}</span>
-                    <button type="button" onClick={() => setSelectedArtist(null)} disabled={loading}
+                    <span className="font-mono">{artistLabel}</span>
+                    <button type="button" onClick={() => setSelectedArtists([])} disabled={loading}
                       className="-mr-0.5 rounded-full p-0.5 hover:bg-fg/10" aria-label="清除指定畫師">
                       <X size={11} />
                     </button>
@@ -416,11 +418,11 @@ const App: React.FC = () => {
               <div>
                 <div className="field-label">
                   <span>畫師風格（Danbooru）</span>
-                  {selectedArtist && <span className="font-mono text-fuchsia-300">{selectedArtist}</span>}
+                  {hasArtist && <span className="max-w-[60%] truncate font-mono text-fuchsia-300">{artistLabel}</span>}
                 </div>
                 <ArtistSelector
-                  selectedArtist={selectedArtist}
-                  onArtistChange={setSelectedArtist}
+                  selectedArtists={selectedArtists}
+                  onArtistsChange={setSelectedArtists}
                   format={format}
                   disabled={loading}
                 />
@@ -523,7 +525,7 @@ const App: React.FC = () => {
             setInputText(item.inputText);
             setModel(item.model);
             if (item.format) setFormat(item.format);
-            if (item.artist) setSelectedArtist(item.artist);
+            setSelectedArtists(item.artists ?? (item.artist ? [{ tag: item.artist, weight: 1 }] : []));
             setPoseWearReferences((item.poseWearReferences ?? [])
               .filter(reference => showAdultReferences || !reference.adult)
               .map(reference => ({ reference })));

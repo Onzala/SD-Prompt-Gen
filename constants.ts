@@ -1,4 +1,4 @@
-import { DanbooruArtist } from './types';
+import { ArtistPick, DanbooruArtist, PromptFormat } from './types';
 
 // ==========================================
 // 1. Stable Diffusion (SD WebUI / ComfyUI) Prompt
@@ -168,6 +168,23 @@ export const resolveDanbooruTag = (rawInput: string): string => {
 
   return DANBOORU_ALIAS_MAP[clean] || clean;
 };
+
+export const ARTIST_WEIGHT_MIN = 0.3;
+export const ARTIST_WEIGHT_MAX = 1.6;
+export const MAX_MIXED_ARTISTS = 5;
+
+const fmtWeight = (w: number) => String(Math.round(w * 100) / 100);
+
+/** 依權重組出單一畫師的提示詞片段：NAI 用 `w::artist:tag::`，SD 用 `(by tag:w)` */
+export const formatArtistPick = ({ tag, weight }: ArtistPick, format: PromptFormat): string => {
+  const isDefault = Math.abs(weight - 1) < 0.001;
+  if (format === PromptFormat.NAI) return isDefault ? `artist:${tag}` : `${fmtWeight(weight)}::artist:${tag}::`;
+  return isDefault ? `by ${tag}` : `(by ${tag}:${fmtWeight(weight)})`;
+};
+
+/** 依順序組出整串混合畫師標籤（排越前面影響越大） */
+export const formatArtistMix = (picks: ArtistPick[], format: PromptFormat): string =>
+  picks.map(p => formatArtistPick(p, format)).join(', ');
 
 // ==========================================
 // 5. 100% Verified Danbooru Artists Database

@@ -1,21 +1,34 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { DANBOORU_ARTISTS, resolveDanbooruTag } from '../constants';
-import { DanbooruArtist, PromptFormat } from '../types';
-import { Palette, Search, X, Check, Globe, Sparkles, ExternalLink, ShieldCheck, ChevronDown } from 'lucide-react';
+import {
+  DANBOORU_ARTISTS, resolveDanbooruTag, formatArtistPick, formatArtistMix,
+  ARTIST_WEIGHT_MIN, ARTIST_WEIGHT_MAX, MAX_MIXED_ARTISTS,
+} from '../constants';
+import { ArtistPick, DanbooruArtist, PromptFormat } from '../types';
+import { Palette, Search, X, Check, Globe, Sparkles, ExternalLink, ShieldCheck, ChevronDown, ArrowUp, Copy } from 'lucide-react';
 import Popover from './Popover';
 
 interface ArtistSelectorProps {
-  selectedArtist: string | null; // Danbooru tag e.g. "krenz" or "wlop"
-  onArtistChange: (tag: string | null) => void;
+  selectedArtists: ArtistPick[]; // 依順序排列，越前面影響越大
+  onArtistsChange: (picks: ArtistPick[]) => void;
   format: PromptFormat;
   disabled: boolean;
 }
 
 const CATEGORIES = ['全部', '極致厚塗', '日系萌系', '賽博科幻', '唯美風景', '暗黑奇幻'];
 
+const lookupArtist = (tag: string): DanbooruArtist => {
+  const canonicalTag = resolveDanbooruTag(tag);
+  return DANBOORU_ARTISTS.find(a => a.tag.toLowerCase() === canonicalTag.toLowerCase()) ?? {
+    tag: canonicalTag,
+    name: canonicalTag,
+    category: 'Danbooru 畫師',
+    description: '自訂/檢索之 Danbooru 官方標籤',
+  };
+};
+
 const ArtistSelector: React.FC<ArtistSelectorProps> = ({
-  selectedArtist,
-  onArtistChange,
+  selectedArtists,
+  onArtistsChange,
   format,
   disabled
 }) => {
@@ -78,37 +91,54 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Find info of currently selected artist (normalized)
-  const currentArtistInfo = useMemo(() => {
-    if (!selectedArtist) return null;
-    const canonicalTag = resolveDanbooruTag(selectedArtist);
-    const found = DANBOORU_ARTISTS.find(a => a.tag.toLowerCase() === canonicalTag.toLowerCase());
-    if (found) return found;
-    return {
-      tag: canonicalTag,
-      name: canonicalTag,
-      category: 'Danbooru 畫師',
-      description: '自訂/檢索之 Danbooru 官方標籤'
-    } as DanbooruArtist;
-  }, [selectedArtist]);
+  const [copied, setCopied] = useState(false);
+  const selectedInfos = useMemo(() => selectedArtists.map(p => lookupArtist(p.tag)), [selectedArtists]);
+  const isPicked = (tag: string) => selectedArtists.some(p => p.tag.toLowerCase() === resolveDanbooruTag(tag).toLowerCase());
+  const isFull = selectedArtists.length >= MAX_MIXED_ARTISTS;
+  const mixSyntax = formatArtistMix(selectedArtists, format);
 
+  // 點擊切換：已選則移除，未選則加入（上限 MAX_MIXED_ARTISTS 位）
   const handleSelectArtist = (rawTag: string) => {
-    // Automatically normalize to exact Danbooru canonical tag
     const canonical = resolveDanbooruTag(rawTag);
-    onArtistChange(canonical);
-    setIsOpen(false);
+    if (!canonical) return;
+    if (isPicked(canonical)) {
+      onArtistsChange(selectedArtists.filter(p => p.tag.toLowerCase() !== canonical.toLowerCase()));
+      return;
+    }
+    if (isFull) return;
+    onArtistsChange([...selectedArtists, { tag: canonical, weight: 1 }]);
+  };
+
+  const updateWeight = (index: number, weight: number) => {
+    if (!Number.isFinite(weight)) return;
+    const clamped = Math.min(ARTIST_WEIGHT_MAX, Math.max(ARTIST_WEIGHT_MIN, Math.round(weight * 100) / 100));
+    onArtistsChange(selectedArtists.map((p, i) => (i === index ? { ...p, weight: clamped } : p)));
+  };
+
+  const moveUp = (index: number) => {
+    if (index <= 0) return;
+    const next = [...selectedArtists];
+    [next[index - 1], next[index]] = [next[index], next[index - 1]];
+    onArtistsChange(next);
+  };
+
+  const removeAt = (index: number) => onArtistsChange(selectedArtists.filter((_, i) => i !== index));
+
+  const copyMix = async () => {
+    try {
+      await navigator.clipboard.writeText(mixSyntax);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch { /* 剪貼簿不可用時略過 */ }
   };
 
   const handleApplyCustom = () => {
     if (!customTagInput.trim()) return;
     const canonical = resolveDanbooruTag(customTagInput.trim());
-    handleSelectArtist(canonical);
+    if (!isPicked(canonical)) handleSelectArtist(canonical); // 手動輸入只加入，不切換移除
     setCustomTagInput('');
   };
 
-  const getSyntaxPreview = (tag: string) => {
-    return format === PromptFormat.NAI ? `{artist:${tag}}` : `(by ${tag}:1.1)`;
-  };
 
   return (
     <>
@@ -118,7 +148,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
         className={`flex h-11 w-full items-center gap-2.5 rounded-xl border px-3 transition-all ${
           isOpen
             ? 'border-fuchsia-500/60 bg-slate-900 ring-2 ring-fuchsia-500/20'
-            : currentArtistInfo
+            : selectedArtists.length
               ? 'border-fuchsia-500/40 bg-fuchsia-500/[0.06] hover:border-fuchsia-500/60'
               : 'border-fg/[0.08] bg-slate-950/50 hover:border-fg/15 hover:bg-fg/[0.03]'
         } ${disabled ? 'opacity-50' : ''}`}
@@ -131,13 +161,22 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
           aria-expanded={isOpen}
           className="flex min-w-0 flex-1 items-center gap-2.5 self-stretch text-left disabled:cursor-not-allowed"
         >
-          <Palette size={16} className={`shrink-0 ${currentArtistInfo ? 'text-fuchsia-400' : 'text-slate-400'}`} />
-          {currentArtistInfo ? (
+          <Palette size={16} className={`shrink-0 ${selectedArtists.length ? 'text-fuchsia-400' : 'text-slate-400'}`} />
+          {selectedArtists.length === 1 ? (
             <>
-              <span className="min-w-0 truncate text-sm font-medium text-slate-100">{currentArtistInfo.name}</span>
+              <span className="min-w-0 truncate text-sm font-medium text-slate-100">{selectedInfos[0].name}</span>
               <span className="hidden shrink-0 items-center gap-1 rounded border border-fuchsia-500/30 bg-fuchsia-500/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-fuchsia-300 sm:flex">
                 <ShieldCheck size={11} className="text-emerald-400" />
-                {getSyntaxPreview(currentArtistInfo.tag)}
+                {formatArtistPick(selectedArtists[0], format)}
+              </span>
+            </>
+          ) : selectedArtists.length > 1 ? (
+            <>
+              <span className="shrink-0 rounded bg-fuchsia-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-fuchsia-300">
+                混合 {selectedArtists.length} 位
+              </span>
+              <span className="min-w-0 truncate text-sm font-medium text-slate-100">
+                {selectedInfos.map(a => a.name).join(' ＋ ')}
               </span>
             </>
           ) : (
@@ -145,11 +184,11 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
           )}
           <span className="flex-1" />
         </button>
-        {currentArtistInfo && (
+        {selectedArtists.length > 0 && (
           <button
             type="button"
             disabled={disabled}
-            onClick={() => onArtistChange(null)}
+            onClick={() => onArtistsChange([])}
             className="shrink-0 rounded-md p-1 text-slate-400 transition-colors hover:bg-fg/[0.06] hover:text-rose-400"
             title="清除指定畫師"
             aria-label="清除指定畫師"
@@ -160,6 +199,81 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
         <ChevronDown size={16} className={`pointer-events-none shrink-0 text-slate-400 transition-transform ${isOpen ? 'rotate-180 text-fuchsia-400' : ''}`} />
       </div>
 
+      {/* 已選畫師：調整順序與權重 */}
+      {selectedArtists.length > 0 && (
+        <div className={`mt-2 space-y-1.5 rounded-xl border border-fuchsia-500/20 bg-fuchsia-500/[0.04] p-2.5 ${disabled ? 'pointer-events-none opacity-50' : ''}`}>
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <span>{selectedArtists.length > 1 ? '混合畫師權重（排越前面影響越大）' : '畫師權重（再加入其他畫師即可混合風格）'}</span>
+            <button
+              type="button"
+              onClick={() => onArtistsChange(selectedArtists.map(p => ({ ...p, weight: 1 })))}
+              className="rounded px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-fg/[0.06] hover:text-fuchsia-300"
+            >
+              權重歸 1
+            </button>
+          </div>
+          {selectedArtists.map((pick, index) => (
+            <div key={pick.tag} className="flex items-center gap-2">
+              {selectedArtists.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => moveUp(index)}
+                  disabled={index === 0}
+                  className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-fg/[0.06] hover:text-fuchsia-300 disabled:opacity-30 disabled:hover:bg-transparent"
+                  title="往前移（提高影響力）"
+                  aria-label={`將 ${pick.tag} 往前移`}
+                >
+                  <ArrowUp size={13} />
+                </button>
+              )}
+              <span className="w-24 shrink-0 truncate font-mono text-xs text-fuchsia-300" title={selectedInfos[index]?.name}>
+                {pick.tag}
+              </span>
+              <input
+                type="range"
+                min={ARTIST_WEIGHT_MIN}
+                max={ARTIST_WEIGHT_MAX}
+                step={0.05}
+                value={pick.weight}
+                onChange={e => updateWeight(index, Number(e.target.value))}
+                className="min-w-0 flex-1 accent-fuchsia-500"
+                aria-label={`${pick.tag} 權重`}
+              />
+              <input
+                type="number"
+                min={ARTIST_WEIGHT_MIN}
+                max={ARTIST_WEIGHT_MAX}
+                step={0.05}
+                value={pick.weight}
+                onChange={e => e.target.value !== '' && updateWeight(index, Number(e.target.value))}
+                className="w-14 shrink-0 rounded-md border border-fg/[0.08] bg-slate-950/50 px-1.5 py-0.5 text-right font-mono text-xs text-slate-200 focus:border-fuchsia-500 focus:outline-none"
+                aria-label={`${pick.tag} 權重數值`}
+              />
+              <button
+                type="button"
+                onClick={() => removeAt(index)}
+                className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-fg/[0.06] hover:text-rose-400"
+                aria-label={`移除 ${pick.tag}`}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          ))}
+          <div className="flex items-center gap-1.5 border-t border-fg/[0.06] pt-1.5">
+            <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-fuchsia-300">{mixSyntax}</code>
+            <button
+              type="button"
+              onClick={copyMix}
+              className="shrink-0 rounded p-1 text-slate-400 hover:bg-fg/[0.06] hover:text-fuchsia-300"
+              title="複製畫師語法"
+              aria-label="複製畫師語法"
+            >
+              {copied ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+            </button>
+          </div>
+        </div>
+      )}
+
       <Popover open={isOpen} onClose={() => setIsOpen(false)} anchorRef={triggerRef} minWidth={440} maxHeight={560} label="選擇畫師風格">
         <div className="flex min-h-0 flex-1 flex-col p-3 [&>*:not(.min-h-0)]:shrink-0">
           {/* Header & Verification Info */}
@@ -169,8 +283,14 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
               Danbooru 官方畫師標籤庫
             </div>
             <div className="text-[11px] text-slate-400 flex items-center gap-1 font-mono">
-              當前語法: <span className="text-fuchsia-400 font-bold">{format === PromptFormat.NAI ? 'NAI {artist:...}' : 'SD (by ...:1.1)'}</span>
+              當前語法: <span className="text-fuchsia-400 font-bold">{format === PromptFormat.NAI ? 'NAI w::artist:...::' : 'SD (by ...:w)'}</span>
             </div>
+          </div>
+
+          {/* 混合畫師說明 */}
+          <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-fuchsia-500/20 bg-fuchsia-500/[0.06] px-2.5 py-1.5 text-[11px] text-fuchsia-200">
+            <span>可點選多位畫師混合風格（最多 {MAX_MIXED_ARTISTS} 位），再點一次即移除；權重在欄位下方調整。</span>
+            <span className="shrink-0 font-mono font-semibold">{selectedArtists.length}/{MAX_MIXED_ARTISTS}</span>
           </div>
 
           {/* Quick Notice about Danbooru tag accuracy */}
@@ -221,16 +341,16 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
           </div>
 
           {/* Reset button if selected */}
-          {selectedArtist && (
+          {selectedArtists.length > 0 && (
             <button
               type="button"
               onClick={() => {
-                onArtistChange(null);
+                onArtistsChange([]);
                 setIsOpen(false);
               }}
               className="w-full mb-2 py-1.5 px-3 rounded-lg border border-dashed border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20 text-xs flex items-center justify-center gap-1.5 transition-colors"
             >
-              <X size={14} /> 取消指定畫師風格 (回復預設原創)
+              <X size={14} /> 清除全部畫師 (回復預設原創)
             </button>
           )}
 
@@ -243,11 +363,11 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
                   <span className="flex items-center gap-1">
                     <Globe size={11} className="text-fuchsia-400" /> Danbooru 即時檢索結果 (依作品數排序)
                   </span>
-                  <span className="text-[10px] text-slate-500">點擊即套用官方 Tag</span>
+                  <span className="text-[10px] text-slate-500">點擊加入／移除官方 Tag</span>
                 </div>
                 <div className="space-y-1">
                   {liveResults.map((lr) => {
-                    const isSelected = selectedArtist?.toLowerCase() === lr.name.toLowerCase();
+                    const isSelected = isPicked(lr.name);
                     return (
                       <button
                         key={lr.name}
@@ -266,7 +386,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
                           </span>
                         </div>
                         <div className="flex items-center gap-1 text-[10px] text-fuchsia-400">
-                          {isSelected ? <Check size={13} /> : '套用'}
+                          {isSelected ? <Check size={13} /> : isFull ? '已達上限' : '加入'}
                         </div>
                       </button>
                     );
@@ -277,7 +397,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
 
             {/* Curated 100% verified artist list */}
             {filteredArtists.map(artist => {
-              const isSelected = selectedArtist?.toLowerCase() === artist.tag.toLowerCase();
+              const isSelected = isPicked(artist.tag);
               return (
                 <div
                   key={artist.tag}
@@ -323,7 +443,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
                           : 'bg-slate-700 hover:bg-fuchsia-600 hover:text-white text-slate-300'
                       }`}
                     >
-                      {isSelected ? '已選定' : '選擇'}
+                      {isSelected ? '已選定' : isFull ? '已達上限' : '加入'}
                     </button>
                     <a
                       href={`https://danbooru.donmai.us/posts?tags=${encodeURIComponent(artist.tag)}`}
@@ -383,10 +503,10 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
               <button
                 type="button"
                 onClick={handleApplyCustom}
-                disabled={!customTagInput.trim()}
+                disabled={!customTagInput.trim() || isFull}
                 className="px-3 py-1.5 bg-fuchsia-600 hover:bg-fuchsia-500 disabled:bg-slate-800 disabled:text-slate-600 text-white rounded-lg text-xs font-semibold transition-colors shrink-0"
               >
-                套用標籤
+                加入標籤
               </button>
             </div>
           </div>

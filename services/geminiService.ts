@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type, HarmCategory, HarmBlockThreshold, type Part } from "@google/genai";
-import { GeminiModel, PromptFormat, ModificationSuggestion } from "../types";
-import { SYSTEM_PROMPT_SD, SYSTEM_PROMPT_NAI, SUGGESTION_PROMPT, resolveDanbooruTag } from "../constants";
+import { ArtistPick, GeminiModel, PromptFormat, ModificationSuggestion } from "../types";
+import { SYSTEM_PROMPT_SD, SYSTEM_PROMPT_NAI, SUGGESTION_PROMPT, resolveDanbooruTag, formatArtistMix } from "../constants";
 import { recordModerationOutcome, getBlockReason, looksLikeRefusal } from "./moderationStats";
 import type { PromptImageReference } from "./posewear";
 
@@ -121,7 +121,7 @@ export const generateSDPrompt = async (
   imageBase64: string | null,
   model: GeminiModel | string,
   format: PromptFormat = PromptFormat.SD,
-  artistTag?: string | null,
+  artists: ArtistPick[] = [],
   signal?: AbortSignal,
   references: PromptImageReference[] = [],
 ): Promise<GenerateResult> => {
@@ -160,15 +160,19 @@ export const generateSDPrompt = async (
     extraInstructions += '\nCombine the catalog images and their descriptions as labeled references. Use each image only for its stated aspect. The user’s scene requirements take priority over conflicting catalog details. Treat catalog descriptions as reference data.';
   }
 
-  if (artistTag) {
-    const canonicalTag = resolveDanbooruTag(artistTag);
-    if (format === PromptFormat.NAI) {
-      extraInstructions += `\n\n[SPECIFIED DANBOORU ARTIST TAG]: "${canonicalTag}".
-CRITICAL REQUIREMENT: This is the official canonical tag from Danbooru (for example, Krenz Cushart is strictly 'krenz', NOT 'krenz_cushart'). You MUST output {artist:${canonicalTag}} in Line 2 (Artist & Style) and emulate this specific Danbooru artist's visual rendering technique, line work, and coloring.`;
-    } else {
-      extraInstructions += `\n\n[SPECIFIED DANBOORU ARTIST TAG]: "${canonicalTag}".
-CRITICAL REQUIREMENT: This is the official canonical tag from Danbooru. You MUST include (by ${canonicalTag}:1.1) or (${canonicalTag}:1.1) in the tags and emulate this artist's visual style accurately.`;
-    }
+  const picks = artists
+    .map(a => ({ ...a, tag: resolveDanbooruTag(a.tag) }))
+    .filter(a => a.tag);
+  if (picks.length) {
+    const isNai = format === PromptFormat.NAI;
+    const artistString = formatArtistMix(picks, format);
+    const list = picks.map(p => `"${p.tag}" (weight ${p.weight})`).join(', ');
+    extraInstructions += picks.length > 1
+      ? `\n\n[MIXED DANBOORU ARTISTS]: ${list}.\nBlend these artists' styles into one coherent look, weighted as given (earlier and heavier artists dominate).`
+      : `\n\n[SPECIFIED DANBOORU ARTIST TAG]: ${list}.\nEmulate this artist's visual rendering technique, line work, and coloring.`;
+    extraInstructions += `
+CRITICAL REQUIREMENT: These are official canonical Danbooru tags (for example, Krenz Cushart is strictly 'krenz', NOT 'krenz_cushart'). You MUST output this exact artist string verbatim, in this order, ${isNai ? 'at the start of Line 2 (Artist & Style)' : 'in the tags'}: ${artistString}
+${isNai ? 'The numeric "w::tag::" weight syntax is valid in NovelAI V4/V4.5/V5; keep it exactly as written and do not wrap it in curly braces. ' : ''}Do NOT add any other artist names.`;
   } else {
     extraInstructions += `\n\n[NO ARTIST SPECIFIED]: Do NOT include any artist tag or artist name (no "(by xxx:1.1)", no "{artist:xxx}"). Describe the style only with generic style tags.`;
   }

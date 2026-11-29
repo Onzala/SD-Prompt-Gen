@@ -118,10 +118,10 @@ const HistorySidebar: React.FC<HistorySidebarProps> = ({
                       }`}>
                         {item.format || 'SD'}
                       </span>
-                      {item.artist && (
+                      {(item.artists?.length || item.artist) && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded-full border bg-pink-500/10 text-pink-300 border-pink-500/30 flex items-center gap-0.5 font-mono">
                           <Palette size={9} />
-                          {item.artist}
+                          {item.artists?.length ? item.artists.map(a => a.tag).join(' + ') : item.artist}
                         </span>
                       )}
                     </div>
