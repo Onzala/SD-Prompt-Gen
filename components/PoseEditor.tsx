@@ -196,7 +196,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
       seed,
       saveStatus: res.image ? (canAutoSave ? 'saving' : 'unavailable') : undefined,
     };
-    setResults(prev => [entry, ...prev].slice(0, 12));
+    setResults(prev => [entry, ...prev]);
     setActiveId(entry.id);
     if (canAutoSave) void autoSaveEntry(entry);
   };
@@ -268,8 +268,12 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     const withImage = results.filter(r => r.image);
     if (!withImage.length) return;
     const files: Record<string, Uint8Array> = {};
+    const usedNames = new Set<string>();
     for (const entry of [...withImage].reverse()) {
-      const base = fileBase(entry);
+      const rawBase = fileBase(entry);
+      let base = rawBase;
+      for (let n = 1; usedNames.has(base); n++) base = `${rawBase}-${n}`;
+      usedNames.add(base);
       const b64 = entry.image!.split(',')[1] ?? '';
       const bin = atob(b64);
       const bytes = new Uint8Array(bin.length);
