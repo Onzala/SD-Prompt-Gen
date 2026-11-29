@@ -283,7 +283,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
               Danbooru 官方畫師標籤庫
             </div>
             <div className="text-[11px] text-slate-400 flex items-center gap-1 font-mono">
-              當前語法: <span className="text-fuchsia-400 font-bold">{format === PromptFormat.NAI ? 'NAI w::artist:...::' : 'SD (by ...:w)'}</span>
+              當前語法: <span className="text-fuchsia-400 font-bold">{format !== PromptFormat.SD ? 'NAI w::artist:...::' : 'SD (by ...:w)'}</span>
             </div>
           </div>
 

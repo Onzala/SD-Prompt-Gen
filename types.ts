@@ -10,7 +10,8 @@ export enum GeminiModel {
 
 export enum PromptFormat {
   SD = 'SD',   // Stable Diffusion (WebUI / ComfyUI)
-  NAI = 'NAI'  // NovelAI Diffusion (V3 / V4)
+  NAI = 'NAI',
+  NAI_NATURAL = 'NAI_NATURAL',
 }
 
 export interface DanbooruArtist {
@@ -67,4 +68,5 @@ export interface NaiImportRequest {
   positive: string;
   negative: string;
   nonce: number;
+  naturalLanguage?: boolean;
 }

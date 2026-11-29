@@ -34,6 +34,7 @@ const COPIED_BTN = 'btn border border-emerald-500/40 bg-emerald-500/15 text-emer
 
 const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format = PromptFormat.SD, onSendToNovelAI }) => {
   const [copiedType, setCopiedType] = useState<string | null>(null);
+  const naturalLanguage = format === PromptFormat.NAI_NATURAL;
 
   // Parse positive prompt and negative prompt
   const { positiveSegments, negativeText, fullCleanText, rawPositiveText } = useMemo(() => {
@@ -57,6 +58,10 @@ const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format 
       negText = negMatch[1].trim();
     }
 
+    if (naturalLanguage) {
+      return { positiveSegments: posText ? [posText] : [], negativeText: negText, fullCleanText: clean, rawPositiveText: posText };
+    }
+
     // Split positive lines
     const lines = posText
       .split('\n')
@@ -72,7 +77,7 @@ const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format 
       fullCleanText: clean,
       rawPositiveText: lines.join('\n')
     };
-  }, [content]);
+  }, [content, naturalLanguage]);
 
   const copyToClipboard = (text: string, type: string) => {
     navigator.clipboard.writeText(text).then(() => {
@@ -82,7 +87,7 @@ const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format 
   };
 
   const categories = format === PromptFormat.NAI ? NAI_CATEGORIES : SD_CATEGORIES;
-  const isNai = format === PromptFormat.NAI;
+  const isNai = format !== PromptFormat.SD;
   const panel = 'card flex h-full min-h-[420px] flex-col overflow-hidden lg:min-h-0';
   const copyLabel = (type: string, idle: string) => (copiedType === type ? '已複製' : idle);
 
@@ -96,7 +101,7 @@ const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format 
           </span>
         </div>
         <div className="flex-1 space-y-4 p-4">
-          {Array.from({ length: isNai ? 8 : 6 }).map((_, i) => (
+          {Array.from({ length: naturalLanguage ? 2 : isNai ? 8 : 6 }).map((_, i) => (
             <div key={i} className="space-y-2">
               <div className="skeleton h-3 w-24" />
               <div className="skeleton h-9" style={{ width: `${70 + ((i * 37) % 30)}%` }} />
@@ -115,7 +120,9 @@ const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format 
         </div>
         <p className="text-sm font-semibold text-slate-200">結果會顯示在這裡</p>
         <p className="mt-1.5 max-w-xs text-xs leading-relaxed text-slate-500">
-          輸入畫面需求或附上參考圖片，按「生成提示詞」後，分類好的標籤與負面提示詞會出現在此，可逐段複製。
+          {naturalLanguage
+            ? '描述畫面或漫畫分格後，這裡會顯示可直接複製的自然語言提示詞。'
+            : '輸入畫面需求或附上參考圖片，按「生成提示詞」後，分類好的標籤與負面提示詞會出現在此，可逐段複製。'}
         </p>
       </div>
     );
@@ -129,7 +136,7 @@ const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format 
           <Layers size={15} className="text-violet-300" />
           <span className="text-sm font-semibold text-slate-100">生成結果</span>
           <span className={`chip ${isNai ? 'border-violet-500/30 bg-violet-500/10 text-violet-200' : 'border-sky-500/30 bg-sky-500/10 text-sky-200'}`}>
-            {isNai ? 'NovelAI' : 'Stable Diffusion'}
+            {naturalLanguage ? 'NovelAI 自然語言' : isNai ? 'NovelAI' : 'Stable Diffusion'}
           </span>
         </div>
 
@@ -180,7 +187,8 @@ const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format 
       {/* Main output list */}
       <div className="flex-1 space-y-2 overflow-y-auto p-4">
         {positiveSegments.map((segment, index) => {
-          const category = categories[index] || { label: `標籤分段 ${index + 1}`, en: '', dot: 'bg-slate-500' };
+          const category = naturalLanguage ? { label: '正面提示詞', en: '', dot: 'bg-violet-400' } :
+            categories[index] || { label: `標籤分段 ${index + 1}`, en: '', dot: 'bg-slate-500' };
           const key = `seg-${index}`;
           return (
             <div key={index} className="group rounded-xl border border-fg/[0.05] bg-fg/[0.02] p-3 transition-colors hover:border-fg/10 hover:bg-fg/[0.035]">
@@ -200,7 +208,7 @@ const OutputDisplay: React.FC<OutputDisplayProps> = ({ content, loading, format 
                   {copyLabel(key, '複製')}
                 </button>
               </div>
-              <div className="select-all break-words font-mono text-[12.5px] leading-relaxed text-slate-200">
+              <div className="select-all whitespace-pre-wrap break-words font-mono text-[12.5px] leading-relaxed text-slate-200">
                 {segment}
               </div>
             </div>

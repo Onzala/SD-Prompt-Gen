@@ -87,6 +87,14 @@ lowres, {bad}, error, fewer, extra, missing, worst quality, jpeg artifacts, bad 
 Do not include conversational preamble. Output ONLY the code block.
 `;
 
+export const SYSTEM_PROMPT_NAI_NATURAL = `
+Write a ready-to-paste image prompt for NovelAI Diffusion V5. Use clear, visual English prose by default; follow an explicit language request. Preserve any dialogue or on-image text exactly in its requested language.
+
+For a single scene, describe the subject, action and composition in prose. For comics, state the exact panel count, arrangement, reading order, and borders or gutters. Describe shared character appearance and continuity once, then describe each panel in reading order in its own paragraph, identifying its position, action, expression, and framing. Keep a change in action or time in its designated panel. Respect the user's specified layout; when no layout is given, choose a simple one and name it explicitly. Add dialogue only when requested, identify who speaks and in which panel, and for exact on-image lettering append a Text: block at the very end of the positive prompt, separating distinct strings with blank lines. Do not invent lettering.
+
+Output only one plain-text code block with [POSITIVE PROMPT] on its own line, the prose with paragraph breaks, then [NEGATIVE PROMPT] on its own line and a short comma-separated list of relevant Undesired Content tags. Do not number lines as tag categories. Include only explicitly selected artist tags, if any.
+`;
+
 // Backwards compatibility alias
 export const SYSTEM_PROMPT = SYSTEM_PROMPT_SD;
 
@@ -178,7 +186,7 @@ const fmtWeight = (w: number) => String(Math.round(w * 100) / 100);
 /** 依權重組出單一畫師的提示詞片段：NAI 用 `w::artist:tag::`，SD 用 `(by tag:w)` */
 export const formatArtistPick = ({ tag, weight }: ArtistPick, format: PromptFormat): string => {
   const isDefault = Math.abs(weight - 1) < 0.001;
-  if (format === PromptFormat.NAI) return isDefault ? `artist:${tag}` : `${fmtWeight(weight)}::artist:${tag}::`;
+  if (format !== PromptFormat.SD) return isDefault ? `artist:${tag}` : `${fmtWeight(weight)}::artist:${tag}::`;
   return isDefault ? `by ${tag}` : `(by ${tag}:${fmtWeight(weight)})`;
 };
 

@@ -32,6 +32,7 @@ const App: React.FC = () => {
   const [poseWearReferences, setPoseWearReferences] = useState<SelectedPoseWearReference[]>([]);
   const [showAdultReferences, setShowAdultReferences] = useState(false);
   const [generatedContent, setGeneratedContent] = useState('');
+  const [generatedFormat, setGeneratedFormat] = useState(PromptFormat.SD);
   const [suggestions, setSuggestions] = useState<ModificationSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
@@ -135,6 +136,7 @@ const App: React.FC = () => {
       );
       if (controller.signal.aborted) return;
       setGeneratedContent(content);
+      setGeneratedFormat(format);
       if (fallbackNotice) {
         setNotice(fallbackNotice);
       }
@@ -186,12 +188,18 @@ const App: React.FC = () => {
         .map(line => line.trim().replace(/,+$/, ''))
         .filter(Boolean)
         .join(', ');
-      if (format === PromptFormat.NAI) return joined;
+      if (generatedFormat !== PromptFormat.SD) return joined;
       return joined
         .replace(/(?<!\\)\(([^()]+?):\s*(\d*\.?\d+)\)/g, (_, tags, w) => `${w}::${tags.trim()}::`)
         .replace(/(?<!\\)\(([^()]+?)(?<!\\)\)/g, (_, tags) => `1.1::${tags.trim()}::`);
     };
-    setNaiImport({ positive: toNai(positive), negative: toNai(negative), nonce: Date.now() });
+    const naturalLanguage = generatedFormat === PromptFormat.NAI_NATURAL;
+    setNaiImport({
+      positive: naturalLanguage ? positive : toNai(positive),
+      negative: naturalLanguage ? negative : toNai(negative),
+      naturalLanguage,
+      nonce: Date.now(),
+    });
     setMode('image');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -212,9 +220,11 @@ const App: React.FC = () => {
 
   // 判斷按鈕是否應該禁用
   const isSendDisabled = !loading && !inputText.trim() && !selectedImage && !hasArtist && !poseWearReferences.length;
-  const isNai = format === PromptFormat.NAI;
+  const isNai = format !== PromptFormat.SD;
 
-  const placeholder = selectedImage
+  const placeholder = format === PromptFormat.NAI_NATURAL
+    ? '例如：上下排列的兩格漫畫。上格女孩發現門外有一隻貓。下格同一個女孩蹲下摸貓，表情從驚訝變成微笑。'
+    : selectedImage
     ? '圖片已就緒，可直接生成讓 AI 解析並提取標籤，或在此補充修改指示…'
     : hasArtist
       ? `已指定畫師風格【${artistLabel}】，描述你想畫的主題（例如：雨夜街頭的白髮貓耳少女）…`
@@ -445,7 +455,7 @@ const App: React.FC = () => {
         {/* 右欄：結果 */}
         <div ref={outputRef} className="flex min-w-0 scroll-mt-20 flex-col gap-5 lg:sticky lg:top-[4.75rem] lg:h-[calc(100vh-6.25rem)] lg:self-start">
           <div className="flex min-h-[420px] flex-1 flex-col lg:min-h-0">
-            <OutputDisplay content={generatedContent} loading={loading} format={format} onSendToNovelAI={handleSendToNovelAI} />
+            <OutputDisplay content={generatedContent} loading={loading} format={loading || !generatedContent ? format : generatedFormat} onSendToNovelAI={handleSendToNovelAI} />
           </div>
 
           {/* AI 建議 */}
@@ -524,7 +534,8 @@ const App: React.FC = () => {
             if (loading) handleStop();
             setInputText(item.inputText);
             setModel(item.model);
-            if (item.format) setFormat(item.format);
+            setFormat(item.format ?? PromptFormat.SD);
+            setGeneratedFormat(item.format ?? PromptFormat.SD);
             setSelectedArtists(item.artists ?? (item.artist ? [{ tag: item.artist, weight: 1 }] : []));
             setPoseWearReferences((item.poseWearReferences ?? [])
               .filter(reference => showAdultReferences || !reference.adult)

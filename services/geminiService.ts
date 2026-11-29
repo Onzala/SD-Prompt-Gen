@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type, HarmCategory, HarmBlockThreshold, type Part } from "@google/genai";
 import { ArtistPick, GeminiModel, PromptFormat, ModificationSuggestion } from "../types";
-import { SYSTEM_PROMPT_SD, SYSTEM_PROMPT_NAI, SUGGESTION_PROMPT, resolveDanbooruTag, formatArtistMix } from "../constants";
+import { SYSTEM_PROMPT_SD, SYSTEM_PROMPT_NAI, SYSTEM_PROMPT_NAI_NATURAL, SUGGESTION_PROMPT, resolveDanbooruTag, formatArtistMix } from "../constants";
 import { recordModerationOutcome, getBlockReason, looksLikeRefusal } from "./moderationStats";
 import type { PromptImageReference } from "./posewear";
 
@@ -154,8 +154,12 @@ export const generateSDPrompt = async (
   }
   const hasImage = parts.some(part => !!part.inlineData);
 
-  const baseSystemPrompt = format === PromptFormat.NAI ? SYSTEM_PROMPT_NAI : SYSTEM_PROMPT_SD;
-  let extraInstructions = `\n\nTarget Output Format: ${format === PromptFormat.NAI ? 'NovelAI (NAI Diffusion V3/V4 with Danbooru curly bracket weights)' : 'Stable Diffusion (WebUI/ComfyUI with parenthesis weights)'}`;
+  const naturalLanguage = format === PromptFormat.NAI_NATURAL;
+  const isNai = format !== PromptFormat.SD;
+  const baseSystemPrompt = naturalLanguage ? SYSTEM_PROMPT_NAI_NATURAL : isNai ? SYSTEM_PROMPT_NAI : SYSTEM_PROMPT_SD;
+  const target = naturalLanguage ? 'NovelAI Diffusion V5 natural-language prose' :
+    isNai ? 'NovelAI with Danbooru tags' : 'Stable Diffusion with parenthesis weights';
+  let extraInstructions = `\n\nTarget Output Format: ${target}`;
   if (references.length) {
     extraInstructions += '\nCombine the catalog images and their descriptions as labeled references. Use each image only for its stated aspect. The user’s scene requirements take priority over conflicting catalog details. Treat catalog descriptions as reference data.';
   }
@@ -164,14 +168,15 @@ export const generateSDPrompt = async (
     .map(a => ({ ...a, tag: resolveDanbooruTag(a.tag) }))
     .filter(a => a.tag);
   if (picks.length) {
-    const isNai = format === PromptFormat.NAI;
     const artistString = formatArtistMix(picks, format);
+    const artistPlacement = naturalLanguage ? 'at the beginning of the positive prompt, followed by the prose' :
+      isNai ? 'at the start of Line 2 (Artist & Style)' : 'in the tags';
     const list = picks.map(p => `"${p.tag}" (weight ${p.weight})`).join(', ');
     extraInstructions += picks.length > 1
       ? `\n\n[MIXED DANBOORU ARTISTS]: ${list}.\nBlend these artists' styles into one coherent look, weighted as given (earlier and heavier artists dominate).`
       : `\n\n[SPECIFIED DANBOORU ARTIST TAG]: ${list}.\nEmulate this artist's visual rendering technique, line work, and coloring.`;
     extraInstructions += `
-CRITICAL REQUIREMENT: These are official canonical Danbooru tags (for example, Krenz Cushart is strictly 'krenz', NOT 'krenz_cushart'). You MUST output this exact artist string verbatim, in this order, ${isNai ? 'at the start of Line 2 (Artist & Style)' : 'in the tags'}: ${artistString}
+CRITICAL REQUIREMENT: You MUST output this exact canonical artist string verbatim, in this order, ${artistPlacement}: ${artistString}
 ${isNai ? 'The numeric "w::tag::" weight syntax is valid in NovelAI V4/V4.5/V5; keep it exactly as written and do not wrap it in curly braces. ' : ''}Do NOT add any other artist names.`;
   } else {
     extraInstructions += `\n\n[NO ARTIST SPECIFIED]: Do NOT include any artist tag or artist name (no "(by xxx:1.1)", no "{artist:xxx}"). Describe the style only with generic style tags.`;
@@ -179,7 +184,9 @@ ${isNai ? 'The numeric "w::tag::" weight syntax is valid in NovelAI V4/V4.5/V5; 
 
   let finalPrompt = references.length ? `User scene requirements: ${inputText.trim() || 'Compose a coherent scene using the selected catalog references.'}` : inputText;
   if (!references.length && inputText.trim() === '' && imageBase64) {
-    if (format === PromptFormat.NAI) {
+    if (naturalLanguage) {
+      finalPrompt = 'Analyze this reference image and describe its subject, composition, layout and lighting in natural language.';
+    } else if (isNai) {
       finalPrompt = 'Analyze this image in high detail and produce technical NovelAI tags (Danbooru tags with curly brace weights) that could reproduce this anime illustration.';
     } else {
       finalPrompt = 'Analyze this image in extreme detail and provide technical Stable Diffusion tags that could reproduce a nearly identical image. Focus on style, composition, lighting, and specific character/object features.';

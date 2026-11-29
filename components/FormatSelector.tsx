@@ -10,7 +10,7 @@ interface FormatSelectorProps {
 const OPTIONS = [
   {
     id: PromptFormat.SD,
-    name: 'Stable Diffusion',
+    name: 'SD',
     syntax: '(tag:1.2)',
     active: 'bg-sky-500/15 text-sky-100 ring-1 ring-sky-400/40',
     badge: 'bg-sky-500/20 text-sky-200',
@@ -18,11 +18,19 @@ const OPTIONS = [
   },
   {
     id: PromptFormat.NAI,
-    name: 'NovelAI',
+    name: 'NovelAI 標籤',
     syntax: '{tag}',
     active: 'bg-violet-500/15 text-violet-100 ring-1 ring-violet-400/40',
     badge: 'bg-violet-500/20 text-violet-200',
     help: 'Danbooru 標籤規範，{tag} 花括號每層 +5% 權重，自動加入年份語義與 Undesired Content。',
+  },
+  {
+    id: PromptFormat.NAI_NATURAL,
+    name: 'NovelAI 自然語言',
+    syntax: 'V5',
+    active: 'bg-violet-500/15 text-violet-100 ring-1 ring-violet-400/40',
+    badge: 'bg-violet-500/20 text-violet-200',
+    help: '用完整句子描述畫面，適合分鏡、角色動作與漫畫版面。',
   },
 ];
 
@@ -31,7 +39,7 @@ const FormatSelector: React.FC<FormatSelectorProps> = ({ currentFormat, onFormat
     <div className="min-w-0">
       <div className="field-label" id="format-label">輸出格式</div>
       <div role="radiogroup" aria-labelledby="format-label"
-        className="grid h-11 grid-cols-2 gap-1 rounded-xl border border-fg/[0.06] bg-slate-950/50 p-1">
+        className="grid min-h-11 grid-cols-[1fr_1.35fr_1.75fr] gap-1 rounded-xl border border-fg/[0.06] bg-slate-950/50 p-1">
         {OPTIONS.map(option => {
           const selected = option.id === currentFormat;
           return (
@@ -47,7 +55,7 @@ const FormatSelector: React.FC<FormatSelectorProps> = ({ currentFormat, onFormat
                 selected ? option.active : 'text-slate-400 hover:bg-fg/[0.04] hover:text-slate-200'
               }`}
             >
-              <span className="truncate">{option.id === PromptFormat.SD ? 'SD' : 'NovelAI'}<span className="hidden 2xl:inline">{option.id === PromptFormat.SD ? ' (Stable Diffusion)' : ''}</span></span>
+              <span>{option.name}</span>
               <span className={`hidden rounded px-1.5 py-0.5 font-mono text-[10px] font-medium 2xl:inline ${selected ? option.badge : 'bg-fg/5 text-slate-500'}`}>
                 {option.syntax}
               </span>

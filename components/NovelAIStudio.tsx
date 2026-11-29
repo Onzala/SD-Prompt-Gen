@@ -120,6 +120,13 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
     const rawPositive = importRequest.positive;
     const rawNegative = importRequest.negative;
     setPrompt(rawPositive);
+    if (importRequest.naturalLanguage) {
+      if (busy === 'importSplit') stop();
+      setNegativePrompt(rawNegative);
+      setCharacters([]);
+      setUseCoords(false);
+      return;
+    }
     if (rawNegative) setNegativePrompt(rawNegative);
 
     const applyFallback = () => {

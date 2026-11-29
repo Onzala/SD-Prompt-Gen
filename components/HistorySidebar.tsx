@@ -112,11 +112,11 @@ const HistorySidebar: React.FC<HistorySidebarProps> = ({
                         {getModelLabel(item.model)}
                       </span>
                       <span className={`text-[10px] px-1.5 py-0.5 rounded-full border font-bold ${
-                        item.format === PromptFormat.NAI
+                        item.format && item.format !== PromptFormat.SD
                           ? 'bg-purple-500/10 text-purple-300 border-purple-500/30'
                           : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
                       }`}>
-                        {item.format || 'SD'}
+                        {item.format === PromptFormat.NAI_NATURAL ? 'NAI 自然語言' : item.format || 'SD'}
                       </span>
                       {(item.artists?.length || item.artist) && (
                         <span className="text-[10px] px-1.5 py-0.5 rounded-full border bg-pink-500/10 text-pink-300 border-pink-500/30 flex items-center gap-0.5 font-mono">
