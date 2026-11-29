@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   PersonStanding, X, Download, Square, Sparkles, AlertCircle, FlaskConical, Info, Palette, ScanSearch, Brush, Plus,
-  ImageIcon, PackageOpen, Expand,
+  ImageIcon, PackageOpen, Expand, FolderCheck, Check, RefreshCw,
 } from 'lucide-react';
 import PoseWearLibrary from './PoseWearLibrary';
 import ImageSlot from './ImageSlot';
@@ -9,6 +9,7 @@ import type { NaiImportRequest } from '../types';
 import NovelAIStudio from './NovelAIStudio';
 import ImageViewer from './ImageViewer';
 import { zipSync, strToU8 } from 'fflate';
+import { checkLocalSaveAvailable, saveGeneratedResultToLocal } from '../services/localSaveService';
 import { preparePoseWearReference, referenceName, type SelectedPoseWearReference } from '../services/posewear';
 import {
   ASPECT_RATIOS, IMAGE_MODELS, MAX_STYLE_REFS, analyzeArtStyle, fileToScaledDataUrl, generatePoseImage, restyleImage,
@@ -27,10 +28,15 @@ interface Props {
   naiImport?: NaiImportRequest | null;
 }
 
+type SaveStatus = 'saving' | 'saved' | 'failed' | 'unavailable';
+
 interface ResultEntry extends PoseEditResult {
   id: number;
   kind: 'pose' | 'restyle' | 'nai';
   seed?: number;
+  saveStatus?: SaveStatus;
+  savedFile?: string;
+  saveError?: string;
 }
 
 // 畫風參考圖：最多 3 張小縮圖
@@ -96,11 +102,23 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   useEffect(() => { if (naiImport) setEngine('novelai'); }, [naiImport?.nonce]);
   // 服裝（素材庫）
   const [outfitSel, setOutfitSel] = useState<SelectedPoseWearReference[]>([]);
+  // 本機自動存檔至 Downloads/ 狀態（null = 偵測中、true = 可用、false = 純靜態環境）
+  const [localSaveAvailable, setLocalSaveAvailable] = useState<boolean | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
   const loading = busy !== null;
   const hasOutfit = outfitSel.length > 0;
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => {
+    mountedRef.current = true;
+    void checkLocalSaveAvailable().then(ok => {
+      if (mountedRef.current) setLocalSaveAvailable(ok);
+    });
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
   useEffect(() => {
     if (!showAdult) {
       setLibraryPose(current => current.filter(entry => !entry.reference.adult));
@@ -138,10 +156,49 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
 
   const stop = () => abortRef.current?.abort();
 
+  const fileBase = (entry: ResultEntry) =>
+    `pose-${entry.kind}-${new Date(entry.id).toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
+  const imageExt = (dataUrl: string) => dataUrl.match(/^data:image\/(\w+)/)?.[1]?.replace('jpeg', 'jpg') ?? 'png';
+  const entryInfoText = (entry: ResultEntry) =>
+    [entry.usedModel, entry.seed != null ? `seed: ${entry.seed}` : '', entry.text ?? ''].filter(Boolean).join('\n');
+
+  const updateEntrySaveState = (id: number, patch: Pick<ResultEntry, 'saveStatus' | 'savedFile' | 'saveError'>) => {
+    setResults(prev => prev.map(item => (item.id === id ? { ...item, ...patch } : item)));
+  };
+
+  // 生成成功後自動將圖片與參數文字存到本地 Downloads 資料夾
+  const autoSaveEntry = async (entry: ResultEntry) => {
+    if (!entry.image) return;
+    updateEntrySaveState(entry.id, { saveStatus: 'saving', saveError: undefined });
+    const res = await saveGeneratedResultToLocal({
+      baseName: fileBase(entry),
+      imageDataUrl: entry.image,
+      infoText: entryInfoText(entry),
+    });
+    if (!mountedRef.current) return;
+    if (res.status === 'saved') {
+      setLocalSaveAvailable(true);
+      updateEntrySaveState(entry.id, { saveStatus: 'saved', savedFile: res.imageFile, saveError: undefined });
+    } else if (res.status === 'unavailable') {
+      setLocalSaveAvailable(false);
+      updateEntrySaveState(entry.id, { saveStatus: 'unavailable', saveError: undefined });
+    } else {
+      updateEntrySaveState(entry.id, { saveStatus: 'failed', saveError: res.error || '存檔失敗' });
+    }
+  };
+
   const pushResult = (res: PoseEditResult, kind: ResultEntry['kind'], seed?: number) => {
-    const entry = { ...res, id: Date.now(), kind, seed };
+    const canAutoSave = !!res.image && localSaveAvailable !== false;
+    const entry: ResultEntry = {
+      ...res,
+      id: Date.now(),
+      kind,
+      seed,
+      saveStatus: res.image ? (canAutoSave ? 'saving' : 'unavailable') : undefined,
+    };
     setResults(prev => [entry, ...prev].slice(0, 12));
     setActiveId(entry.id);
+    if (canAutoSave) void autoSaveEntry(entry);
   };
 
   const resolvePose = async (signal: AbortSignal): Promise<PoseSource> => {
@@ -198,10 +255,6 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     });
   };
 
-  const fileBase = (entry: ResultEntry) =>
-    `pose-${entry.kind}-${new Date(entry.id).toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
-  const imageExt = (dataUrl: string) => dataUrl.match(/^data:image\/(\w+)/)?.[1]?.replace('jpeg', 'jpg') ?? 'png';
-
   const download = (entry: ResultEntry) => {
     if (!entry.image) return;
     const a = document.createElement('a');
@@ -222,7 +275,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       files[`${base}.${imageExt(entry.image!)}`] = bytes;
-      const info = [entry.usedModel, entry.seed != null ? `seed: ${entry.seed}` : '', entry.text ?? ''].filter(Boolean).join('\n');
+      const info = entryInfoText(entry);
       if (info) files[`${base}.txt`] = strToU8(info);
     }
     // 圖片本身已壓縮，用 level 0 只打包不再壓，速度最快
@@ -251,7 +304,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-6">
-    <section className="card min-w-0 self-start overflow-hidden" aria-labelledby="pose-edit-title">
+    <section className="card min-w-0 self-start overflow-x-clip" aria-labelledby="pose-edit-title">
       <div className="card-header">
         <h2 id="pose-edit-title" className="card-title">
           <PersonStanding size={15} className="text-emerald-300" />
@@ -423,13 +476,15 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
         </>)}
       </div>
 
-      {engine === 'gemini' && <div className="flex items-center justify-end gap-3 border-t border-fg/[0.06] bg-fg/[0.015] px-4 py-3">
-        <button type="button" onClick={loading ? stop : handleGenerate} disabled={!loading && !canGenerate}
-          className={loading ? 'btn h-10 bg-rose-500/90 px-5 text-sm text-white hover:bg-rose-500' : 'btn-primary h-10 px-5 text-sm'}>
-          {loading ? <Square size={14} fill="currentColor" /> : <Sparkles size={15} />}
-          {loading ? '停止' : '生成姿勢圖'}
-        </button>
-      </div>}
+      {engine === 'gemini' && (
+        <div className="sticky bottom-0 z-20 flex items-center justify-end gap-3 rounded-b-2xl border-t border-fg/[0.08] bg-slate-900/95 px-4 py-3 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)] backdrop-blur-md">
+          <button type="button" onClick={loading ? stop : handleGenerate} disabled={!loading && !canGenerate}
+            className={loading ? 'btn h-10 bg-rose-500/90 px-5 text-sm text-white hover:bg-rose-500' : 'btn-primary h-10 px-5 text-sm'}>
+            {loading ? <Square size={14} fill="currentColor" /> : <Sparkles size={15} />}
+            {loading ? '停止' : '生成姿勢圖'}
+          </button>
+        </div>
+      )}
 
     </section>
 
@@ -437,6 +492,14 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
       <div className="card-header">
         <h2 id="pose-result-title" className="card-title">
           <ImageIcon size={15} className="text-sky-300" /> 生成結果
+          {localSaveAvailable && (
+            <span
+              className="chip border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+              title="每次生成圖片都會自動將圖片與參數文字存進專案 Downloads 資料夾"
+            >
+              <FolderCheck size={11} /> 自動存檔 Downloads
+            </span>
+          )}
         </h2>
         <div className="flex items-center gap-2">
           {results.length > 0 && <span className="text-[11px] text-slate-500">{results.length} 張</span>}
@@ -502,7 +565,32 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                     )}
                   </div>
                   <figcaption className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span>{active.kind === 'restyle' ? '風格校正 · ' : ''}{active.usedModel}</span>
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span>{active.kind === 'restyle' ? '風格校正 · ' : ''}{active.usedModel}</span>
+                      {active.saveStatus === 'saving' && (
+                        <span className="text-slate-400">正在存至 Downloads…</span>
+                      )}
+                      {active.saveStatus === 'saved' && (
+                        <span
+                          className="inline-flex items-center gap-1 text-emerald-300"
+                          title={active.savedFile ? `已存檔：Downloads/${active.savedFile}` : '已自動存至 Downloads'}
+                        >
+                          <Check size={12} /> 已存至 Downloads
+                        </span>
+                      )}
+                      {active.saveStatus === 'failed' && (
+                        <span className="inline-flex items-center gap-1.5 text-rose-300" title={active.saveError}>
+                          <span>自動存檔失敗</span>
+                          <button
+                            type="button"
+                            onClick={() => void autoSaveEntry(active)}
+                            className="inline-flex items-center gap-0.5 underline hover:text-rose-200"
+                          >
+                            <RefreshCw size={11} /> 重試
+                          </button>
+                        </span>
+                      )}
+                    </span>
                     <span className="flex gap-1.5">
                       {active.kind !== 'nai' && (
                         <button type="button" onClick={handleRestyle} disabled={loading || !characterImage} className="btn-ghost h-8"
