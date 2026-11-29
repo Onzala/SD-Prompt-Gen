@@ -500,31 +500,172 @@ export interface NaiDecomposition {
   text: string;
 }
 
-const DECOMPOSE_PROMPT = `You are a NovelAI Diffusion V4.5/V5 prompt engineer. Break this image down into the fields of NovelAI's image generation form so that it can be re-created.
+export interface NaiPromptSplit {
+  basePrompt: string;
+  characters: { prompt: string; uc: string; x: number; y: number }[];
+  negative: string;
+}
+
+const DECOMPOSE_PROMPT = `You are a NovelAI Diffusion V4.5/V5 prompt engineer. Break this image down into the fields of NovelAI's image generation form so that it can be re-created accurately.
 Use Danbooru tags: lowercase, spaces instead of underscores, comma-separated. Never invent artist names. Do not add quality tags (masterpiece, best quality, very aesthetic, no text) — the app adds those.
 Return ONLY JSON with this shape:
 {
   "orientation": "portrait" | "landscape" | "square",
   "furry": boolean,                 // true only if the main subjects are anthro/furry characters
   "base": {
-    "subjects": "",                 // subject count tags ONLY, e.g. "1girl", "1boy, 1girl", "2girls", "no humans"
+    "subjects": "",                 // subject count tags ONLY, e.g. "1girl, solo", "1boy, 1girl", "2girls", "no humans"
     "style": "",                    // medium and art style: line weight, shading, coloring, e.g. "thick lines, flat color, cel shading, digital art"
     "composition": "",              // framing and camera: "cowboy shot", "full body", "from above", "straight-on", "dutch angle", "looking at viewer" if shared by all
     "scene": "",                    // background / location / lighting / weather / time / mood, e.g. "school, classroom, window, sunlight". Use "location" if a non-specific background is visible, "simple background, white background" if plain
-    "other": ""                     // relationship or whole-scene tags (couple, matching outfits), era as "year 20XX" only if obvious, and one rating tag: rating:general / rating:sensitive / rating:questionable / rating:explicit
+    "other": ""                     // relationship or whole-scene tags (couple, matching outfits, princess carry), era as "year 20XX" only if obvious, and one rating tag: rating:general / rating:sensitive / rating:questionable / rating:explicit
   },
-  "characters": [                   // one entry per visible person/creature, left to right; empty for scenery
+  "characters": [                   // REQUIRED: one entry per visible person/character (left to right), EVEN WHEN THERE IS ONLY 1 CHARACTER. Empty ONLY for pure scenery ("no humans").
     { "prompt": "", "x": 0.5, "y": 0.5 }
-    // prompt starts with "girl", "boy" or "other" (no numbers), then: species if non-human, hair, eyes, body, outfit, accessories, expression, pose, action.
-    // For actions between characters, prefix the action tag: "source#" for the one doing it, "target#" for the one receiving it, "mutual#" for both (e.g. "source#princess carry" and "target#princess carry", "mutual#hug").
+    // prompt MUST start with "girl", "boy" or "other" (NO numbers like "1girl"), then that character's species (if non-human), hair, eyes, body, outfit, accessories, expression, pose, and individual actions.
+    // Do NOT put character-specific appearance, clothing, expression, or individual props into "base" — keep them strictly in the corresponding character entry so attributes do not bleed across characters.
+    // MULTI-CHARACTER INTERACTIONS (CRITICAL): whenever 2+ characters interact, ALWAYS pair the interaction tag with NovelAI prefixes:
+    //   - "source#<action>" on the character doing the action
+    //   - "target#<action>" on the character receiving the action
+    //   - "mutual#<action>" on BOTH characters for symmetrical actions
+    // Example: Character 1 "boy, grin, happy, source#carrying person" + Character 2 "girl, arm around another's neck, chewing gum, target#carrying person, skirt"; or "source#hug" / "target#hug"; or "mutual#holding hands".
     // x, y = centre of that character in the image, 0 to 1 (x left→right, y top→bottom).
   ],
   "negative": "",                   // a few tags for things that should clearly be avoided to keep this look (e.g. "realistic, 3d" for a flat anime image); may be empty
   "text": ""                        // readable text written in the image, verbatim, else ""
 }`;
 
+const SPLIT_PROMPT_FOR_NAI = `You are a NovelAI Diffusion V4.5/V5 prompt engineer.
+Convert the given flat Danbooru/NovelAI prompt into NovelAI's structured format: a scene-level "basePrompt" plus per-character "characters" entries.
+
+Rules:
+1. Preserve ALL meaningful user tags, style tags, artist tags (e.g. {artist:xxx}), and weight syntax (e.g. 1.2::tag::, {tag}, [tag]). Never invent artist names or drop details.
+2. "basePrompt": keep ONLY whole-scene tags — subject counts ("1girl, solo", "1boy, 1girl", "2girls", "no humans"), artist & art style, framing/camera/composition, background/location, lighting/atmosphere, shared outfits ("matching outfits"), relationship/overall scene tags ("couple", "princess carry"), era ("year 20XX"), and rating tags.
+3. "characters":
+   - REQUIRED even if there is ONLY 1 character! Whenever the prompt describes 1 or more characters, ALWAYS create one entry per character (up to 6) in "characters".
+   - Only return "characters": [] if the prompt is strictly pure scenery / objects with no characters ("no humans").
+   - Each character's "prompt" MUST start with "girl", "boy", or "other" (NEVER numbers like "1girl"), followed by that character's appearance, hair, eyes, body, outfit, accessories, expression, pose, and individual actions.
+   - Do NOT duplicate character-specific appearance/hair/outfit/expression into "basePrompt".
+   - MULTI-CHARACTER INTERACTIONS: when 2+ characters interact, ALWAYS attach NovelAI interaction prefixes on the paired action tags:
+     * "source#<action>" on the character performing the action
+     * "target#<action>" on the character receiving the action
+     * "mutual#<action>" on BOTH characters for symmetrical actions
+     Example: "boy, grin, happy, source#carrying person" paired with "girl, arm around another's neck, chewing gum, target#carrying person, skirt".
+   - Set x, y (0 to 1) to sensible composition centers (e.g. 0.5, 0.5 for 1 character; 0.3 / 0.7 for 2 characters).
+4. "negative": preserve the global negative prompt (if any). Put per-character negative tags in "uc" only if explicitly character-specific, otherwise "".
+
+Return ONLY JSON:
+{
+  "basePrompt": "",
+  "characters": [
+    { "prompt": "", "uc": "", "x": 0.5, "y": 0.5 }
+  ],
+  "negative": ""
+}`;
+
 const clamp01 = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.5);
 const cleanTags = (v: unknown) => (typeof v === 'string' ? v : '').replace(/_/g, ' ').replace(/\s*\n\s*/g, ', ').replace(/\s+,/g, ',').trim();
+// 保留 artist 標籤底線與權重語法，僅整理換行與多餘空白逗號
+const cleanImportedTags = (v: unknown) =>
+  (typeof v === 'string' ? v : '')
+    .replace(/\s*\n\s*/g, ', ')
+    .replace(/\s+,/g, ',')
+    .replace(/,\s*,+/g, ', ')
+    .replace(/^,\s*|,\s*$/g, '')
+    .trim();
+
+const spreadX = (index: number, count: number): number =>
+  count <= 1 ? 0.5 : Number((0.2 + (0.6 * index) / (count - 1)).toFixed(2));
+
+/**
+ * 依標籤文字推斷預設角色欄（供無 API 金鑰或模型漏填角色時的備援）。
+ * 只要非純風景（no humans）且偵測到角色，就至少建立 1 位角色（girl／boy／other）。
+ */
+export const inferFallbackCharacters = (text: string): { prompt: string; uc: string; x: number; y: number }[] => {
+  const src = text.trim();
+  if (!src) return [];
+  if (/\bno[\s_-]?humans\b/i.test(src) && !/\b(1other|\d+others?|anthro|furry)\b/i.test(src)) return [];
+
+  const slots: string[] = [];
+  const countMatches = src.matchAll(/\b(\d+)\s*(girl|boy|other)s?\b/gi);
+  for (const m of countMatches) {
+    const n = Math.min(6 - slots.length, Math.max(1, Number(m[1])));
+    const kind = m[2].toLowerCase();
+    for (let i = 0; i < n; i++) slots.push(kind);
+    if (slots.length >= 6) break;
+  }
+
+  if (slots.length === 0) {
+    if (/\b(girl|woman|female|lady|maiden|schoolgirl)\b/i.test(src)) slots.push('girl');
+    else if (/\b(boy|man|male|schoolboy)\b/i.test(src)) slots.push('boy');
+    else if (/\b(couple)\b/i.test(src)) slots.push('boy', 'girl');
+    else if (/\b(solo|person|character|1person|portrait)\b/i.test(src)) slots.push('other');
+  }
+
+  return slots.map((kind, i) => ({ prompt: kind, uc: '', x: spreadX(i, slots.length), y: 0.5 }));
+};
+
+export const fallbackSplitPromptForNovelAI = (positive: string, negative: string): NaiPromptSplit => ({
+  basePrompt: cleanImportedTags(positive),
+  characters: inferFallbackCharacters(positive),
+  negative: cleanImportedTags(negative),
+});
+
+export const splitPromptForNovelAI = async (
+  positive: string,
+  negative: string,
+  signal?: AbortSignal,
+): Promise<NaiPromptSplit> => {
+  const ai = getAIClient();
+  let lastError: any = null;
+  const userInput = `Positive prompt:\n${positive.trim()}\n\nNegative prompt:\n${negative.trim() || '(none)'}`;
+  for (const model of [GeminiModel.FLASH_LATEST, GeminiModel.FLASH_3_8, GeminiModel.FLASH_LITE_LATEST] as string[]) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts: [{ text: `${SPLIT_PROMPT_FOR_NAI}\n\n${userInput}` }] }],
+        config: { temperature: 0.15, abortSignal: signal, safetySettings: SAFETY_SETTINGS, responseMimeType: 'application/json' },
+      });
+      const blockReason = getBlockReason(response);
+      const out = (response.text || '').trim();
+      let json: any = null;
+      try {
+        json = JSON.parse(out.replace(/^```(json)?|```$/g, ''));
+      } catch { /* 不是 JSON */ }
+      if (blockReason || !json || typeof json !== 'object') {
+        recordModerationOutcome(model, false, blockReason ? 'blocked' : out ? 'refused' : 'empty', blockReason);
+        throw new Error(`角色拆解沒有結果（${model}${blockReason ? `，${blockReason}` : ''}）`);
+      }
+      recordModerationOutcome(model, false, 'ok');
+      const basePrompt = cleanImportedTags(json.basePrompt) || cleanImportedTags(positive);
+      let characters = (Array.isArray(json.characters) ? json.characters : [])
+        .map((c: any) => ({
+          prompt: cleanImportedTags(c?.prompt),
+          uc: cleanImportedTags(c?.uc),
+          x: clamp01(c?.x),
+          y: clamp01(c?.y),
+        }))
+        .filter((c: { prompt: string }) => c.prompt);
+      // 單人或多人 prompt 若模型漏填角色欄，自動補上對應角色
+      if (characters.length === 0) {
+        characters = inferFallbackCharacters(`${basePrompt}, ${positive}`);
+      }
+      return {
+        basePrompt,
+        characters,
+        negative: cleanImportedTags(json.negative) || cleanImportedTags(negative),
+      };
+    } catch (err: any) {
+      if (signal?.aborted || isAbortError(err)) throw new Error('GenerationCancelled');
+      lastError = err;
+      if (isTemporaryModelError(err)) {
+        await wait(600, signal);
+        continue;
+      }
+      throw err.message?.startsWith('角色拆解') ? err : toFriendlyError(err);
+    }
+  }
+  throw toFriendlyError(lastError);
+};
 
 export const decomposeImageForNovelAI = async (image: string, signal?: AbortSignal): Promise<NaiDecomposition> => {
   const ai = getAIClient();
@@ -548,19 +689,25 @@ export const decomposeImageForNovelAI = async (image: string, signal?: AbortSign
       }
       recordModerationOutcome(model, true, 'ok');
       const base = json.base ?? {};
+      const subjects = cleanTags(base.subjects);
+      let characters = (Array.isArray(json.characters) ? json.characters : [])
+        .map((c: any) => ({ prompt: cleanTags(c?.prompt), x: clamp01(c?.x), y: clamp01(c?.y) }))
+        .filter((c: { prompt: string }) => c.prompt);
+      // 即使單人圖若模型未輸出 characters，依人數標籤補上角色欄
+      if (characters.length === 0) {
+        characters = inferFallbackCharacters(subjects).map(({ prompt, x, y }) => ({ prompt, x, y }));
+      }
       return {
         orientation: ['portrait', 'landscape', 'square'].includes(json.orientation) ? json.orientation : 'portrait',
         furry: json.furry === true,
         base: {
-          subjects: cleanTags(base.subjects),
+          subjects,
           style: cleanTags(base.style),
           composition: cleanTags(base.composition),
           scene: cleanTags(base.scene),
           other: cleanTags(base.other),
         },
-        characters: (Array.isArray(json.characters) ? json.characters : [])
-          .map((c: any) => ({ prompt: cleanTags(c?.prompt), x: clamp01(c?.x), y: clamp01(c?.y) }))
-          .filter((c: { prompt: string }) => c.prompt),
+        characters,
         negative: cleanTags(json.negative),
         text: typeof json.text === 'string' ? json.text.trim() : '',
       };

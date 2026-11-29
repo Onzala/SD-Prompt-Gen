@@ -8,7 +8,9 @@ import type { NaiImportRequest } from '../types';
 import PoseWearLibrary from './PoseWearLibrary';
 import NaiSyntaxGuide from './NaiSyntaxGuide';
 import { preparePoseWearReference, type SelectedPoseWearReference } from '../services/posewear';
-import { decomposeImageForNovelAI, hasCJK, poseToDanbooruTags, textToDanbooruTags, type PoseSource } from '../services/poseEditService';
+import {
+  decomposeImageForNovelAI, fallbackSplitPromptForNovelAI, hasCJK, poseToDanbooruTags, splitPromptForNovelAI, textToDanbooruTags, type PoseSource,
+} from '../services/poseEditService';
 import {
   NAI_MODELS, NAI_NOISE_SCHEDULES, NAI_SAMPLERS, NAI_SIZE_PRESETS, buildNaiPrompts, defaultNoiseSchedule, defaultPreferSameOutfit,
   estimateAnlas, getNaiPlan, setNaiPlan, naiVersion, type NaiPlan, generateNovelAIImage, getNovelAIToken, gridLabel, isOpusFree, modelCaps, qualityPresets, referenceDescription, setNovelAIToken,
@@ -31,7 +33,10 @@ interface Props {
 
 type PoseMode = 'library' | 'upload' | 'text';
 
-const newCharacter = (prompt = 'girl', x = 0.5, y = 0.5): NaiCharacter => ({ prompt, uc: '', x, y, enabled: true });
+const newCharacter = (prompt = 'girl', x = 0.5, y = 0.5, uc = ''): NaiCharacter => ({ prompt, uc, x, y, enabled: true });
+
+// 避免切換 Gemini／NovelAI 分頁重新掛載時重複處理同一筆導入
+let lastHandledImportNonce = 0;
 
 const Section = ({ icon, title, note, children, tone = 'default' }: {
   icon: React.ReactNode; title: string; note?: React.ReactNode; children: React.ReactNode; tone?: 'default' | 'accent';
@@ -108,11 +113,47 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const [qualityPreset, setQualityPreset] = useState('standard');
   const [negativePrompt, setNegativePrompt] = useState('');
   const [ucPreset, setUcPreset] = useState('heavy');
-  // 從「產生 Prompt」頁匯入
+  // 從「產生 Prompt」頁匯入：自動拆成基本 prompt + 角色欄（即使只有 1 位角色也會建立角色 1，多人自動加上 source#/target#/mutual#）
   useEffect(() => {
-    if (!importRequest) return;
-    setPrompt(importRequest.positive);
-    if (importRequest.negative) setNegativePrompt(importRequest.negative);
+    if (!importRequest || importRequest.nonce === lastHandledImportNonce) return;
+    lastHandledImportNonce = importRequest.nonce;
+    const rawPositive = importRequest.positive;
+    const rawNegative = importRequest.negative;
+    setPrompt(rawPositive);
+    if (rawNegative) setNegativePrompt(rawNegative);
+
+    const applyFallback = () => {
+      const fb = fallbackSplitPromptForNovelAI(rawPositive, rawNegative);
+      setPrompt(fb.basePrompt || rawPositive);
+      if (fb.negative) setNegativePrompt(fb.negative);
+      const chars = fb.characters.slice(0, caps.maxCharacters).map(c => newCharacter(c.prompt, c.x, c.y, c.uc));
+      setCharacters(chars);
+      setUseCoords(chars.length > 1);
+    };
+
+    if (!hasApiKey) {
+      applyFallback();
+      return;
+    }
+
+    run('importSplit', async (signal, warn) => {
+      try {
+        const split = await splitPromptForNovelAI(rawPositive, rawNegative, signal);
+        if (signal.aborted) return;
+        setPrompt(split.basePrompt || rawPositive);
+        if (split.negative) setNegativePrompt(split.negative);
+        const chars = split.characters.slice(0, caps.maxCharacters).map(c => newCharacter(c.prompt, c.x, c.y, c.uc));
+        setCharacters(chars);
+        setUseCoords(chars.length > 1);
+        if (split.characters.length > caps.maxCharacters) {
+          warn(`提示詞裡有 ${split.characters.length} 位角色，這個模型最多 ${caps.maxCharacters} 位，多的沒有填入。`);
+        }
+      } catch (err: any) {
+        if (signal.aborted || err?.message === 'GenerationCancelled') return;
+        applyFallback();
+        warn(`導入自動拆解角色失敗（${err?.message || '未知錯誤'}），已先以基本規則建立角色欄。`);
+      }
+    }, false);
   }, [importRequest?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
   // 角色
   const [characters, setCharacters] = useState<NaiCharacter[]>([]);
@@ -417,6 +458,11 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
             <Plus size={12} /> 新增角色
           </button>
         }>
+        {busy === 'importSplit' && (
+          <p role="status" className="rounded-lg border border-sky-500/25 bg-sky-500/[0.08] px-2.5 py-1.5 text-[11px] text-sky-200">
+            正在自動拆解基本 Prompt 與角色欄（含多人互動 source#／target#）…
+          </p>
+        )}
         {characters.length === 0 ? (
           <p className="text-[11px] text-slate-500">每位角色的外觀、服裝、表情、動作可以分開寫，避免互相混到。開頭寫 girl／boy／other，不寫數字。</p>
         ) : (
@@ -691,7 +737,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
         </span>
       </p>
 
-      <div className="-mx-4 -mb-4 flex flex-wrap items-center justify-end gap-3 border-t border-fg/[0.06] bg-fg/[0.015] px-4 py-3">
+      <div className="sticky bottom-0 z-20 -mx-4 -mb-4 flex flex-wrap items-center justify-end gap-3 rounded-b-2xl border-t border-fg/[0.08] bg-slate-900/95 px-4 py-3 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)] backdrop-blur-md">
         <div className="mr-auto min-w-0 space-y-0.5 text-[11px] leading-relaxed">
           <div className="flex flex-wrap items-center gap-1.5 text-slate-300" title="依 NovelAI 網頁版的計算方式估算，實際扣點可能差 1 左右">
             <Coins size={13} className="shrink-0 text-amber-400" />
