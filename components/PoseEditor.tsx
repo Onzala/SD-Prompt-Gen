@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   PersonStanding, X, Download, Square, Sparkles, AlertCircle, FlaskConical, Info, Palette, ScanSearch, Brush, Plus,
-  ImageIcon, PackageOpen, Expand, FolderCheck, Check, RefreshCw,
+  ImageIcon, PackageOpen, Expand, FolderCheck, FolderPlus, Check, RefreshCw,
 } from 'lucide-react';
 import PoseWearLibrary from './PoseWearLibrary';
 import ImageSlot from './ImageSlot';
@@ -9,7 +9,11 @@ import type { NaiImportRequest } from '../types';
 import NovelAIStudio from './NovelAIStudio';
 import ImageViewer from './ImageViewer';
 import { zipSync, strToU8 } from 'fflate';
-import { checkLocalSaveAvailable, saveGeneratedResultToLocal } from '../services/localSaveService';
+import {
+  checkLocalSaveAvailable, isDirectoryPickerSupported, loadRememberedDirectory, pickAutoSaveDirectory,
+  queryDirectoryPermission, rememberDirectory, requestDirectoryPermission, saveGeneratedResultToDirectory,
+  saveGeneratedResultToLocal, type DirectoryHandleWithPermission,
+} from '../services/localSaveService';
 import { preparePoseWearReference, referenceName, type SelectedPoseWearReference } from '../services/posewear';
 import {
   ASPECT_RATIOS, IMAGE_MODELS, MAX_STYLE_REFS, analyzeArtStyle, fileToScaledDataUrl, generatePoseImage, restyleImage,
@@ -29,6 +33,7 @@ interface Props {
 }
 
 type SaveStatus = 'saving' | 'saved' | 'failed' | 'unavailable';
+type DirStatus = 'none' | 'needs-permission' | 'ready';
 
 interface ResultEntry extends PoseEditResult {
   id: number;
@@ -36,6 +41,7 @@ interface ResultEntry extends PoseEditResult {
   seed?: number;
   saveStatus?: SaveStatus;
   savedFile?: string;
+  savedTarget?: string;
   saveError?: string;
 }
 
@@ -102,8 +108,16 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   useEffect(() => { if (naiImport) setEngine('novelai'); }, [naiImport?.nonce]);
   // 服裝（素材庫）
   const [outfitSel, setOutfitSel] = useState<SelectedPoseWearReference[]>([]);
-  // 本機自動存檔至 Downloads/ 狀態（null = 偵測中、true = 可用、false = 純靜態環境）
+  // 本機自動存檔至 Downloads/ 狀態（null = 偵測中、true = Vite 本機伺服器可用、false = 純靜態環境）
   const [localSaveAvailable, setLocalSaveAvailable] = useState<boolean | null>(null);
+  // 瀏覽器 File System Access API 自動存檔資料夾（供線上版 GitHub Pages 使用）
+  const [dirHandle, setDirHandle] = useState<DirectoryHandleWithPermission | null>(null);
+  const [dirStatus, setDirStatus] = useState<DirStatus>('none');
+  const dirHandleRef = useRef<DirectoryHandleWithPermission | null>(null);
+  const dirStatusRef = useRef<DirStatus>('none');
+  dirHandleRef.current = dirHandle;
+  dirStatusRef.current = dirStatus;
+  const fsPickerSupported = isDirectoryPickerSupported();
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const loading = busy !== null;
@@ -114,11 +128,50 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     void checkLocalSaveAvailable().then(ok => {
       if (mountedRef.current) setLocalSaveAvailable(ok);
     });
+    if (fsPickerSupported) {
+      void loadRememberedDirectory().then(async handle => {
+        if (!mountedRef.current || !handle) return;
+        const perm = await queryDirectoryPermission(handle);
+        if (!mountedRef.current) return;
+        setDirHandle(handle);
+        setDirStatus(perm === 'granted' ? 'ready' : 'needs-permission');
+      });
+    }
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
     };
-  }, []);
+  }, [fsPickerSupported]);
+
+  const handlePickSaveDir = async () => {
+    try {
+      const handle = await pickAutoSaveDirectory();
+      if (!handle || !mountedRef.current) return;
+      setDirHandle(handle);
+      setDirStatus('ready');
+      setWarning(null);
+    } catch (e: any) {
+      setWarning(e?.message || '無法開啟資料夾選取視窗。');
+    }
+  };
+
+  const handleRestoreSaveDir = async () => {
+    if (!dirHandle) return handlePickSaveDir();
+    const granted = await requestDirectoryPermission(dirHandle);
+    if (!mountedRef.current) return;
+    if (granted) {
+      setDirStatus('ready');
+      setWarning(null);
+    } else {
+      await handlePickSaveDir();
+    }
+  };
+
+  const handleClearSaveDir = () => {
+    setDirHandle(null);
+    setDirStatus('none');
+    void rememberDirectory(null);
+  };
   useEffect(() => {
     if (!showAdult) {
       setLibraryPose(current => current.filter(entry => !entry.reference.adult));
@@ -162,33 +215,62 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const entryInfoText = (entry: ResultEntry) =>
     [entry.usedModel, entry.seed != null ? `seed: ${entry.seed}` : '', entry.text ?? ''].filter(Boolean).join('\n');
 
-  const updateEntrySaveState = (id: number, patch: Pick<ResultEntry, 'saveStatus' | 'savedFile' | 'saveError'>) => {
+  const updateEntrySaveState = (id: number, patch: Pick<ResultEntry, 'saveStatus' | 'savedFile' | 'savedTarget' | 'saveError'>) => {
     setResults(prev => prev.map(item => (item.id === id ? { ...item, ...patch } : item)));
   };
 
-  // 生成成功後自動將圖片與參數文字存到本地 Downloads 資料夾
-  const autoSaveEntry = async (entry: ResultEntry) => {
+  // 生成成功後自動將圖片與參數文字存到本地資料夾（優先使用本機 Vite API，線上版則走 File System Access API）
+  const autoSaveEntry = async (entry: ResultEntry, allowPermissionPrompt = false) => {
     if (!entry.image) return;
-    updateEntrySaveState(entry.id, { saveStatus: 'saving', saveError: undefined });
-    const res = await saveGeneratedResultToLocal({
+    const payload = {
       baseName: fileBase(entry),
       imageDataUrl: entry.image,
       infoText: entryInfoText(entry),
-    });
+    };
+    const activeDir = dirHandleRef.current;
+    const useDirApi = localSaveAvailable === false && !!activeDir && (dirStatusRef.current === 'ready' || allowPermissionPrompt);
+
+    updateEntrySaveState(entry.id, { saveStatus: 'saving', saveError: undefined });
+
+    if (useDirApi && activeDir) {
+      const res = await saveGeneratedResultToDirectory(activeDir, payload, allowPermissionPrompt);
+      if (!mountedRef.current) return;
+      if (res.status === 'saved') {
+        setDirStatus('ready');
+        updateEntrySaveState(entry.id, { saveStatus: 'saved', savedFile: res.imageFile, savedTarget: res.targetName ?? activeDir.name, saveError: undefined });
+      } else {
+        updateEntrySaveState(entry.id, { saveStatus: 'failed', saveError: res.error || '寫入資料夾失敗' });
+      }
+      return;
+    }
+
+    const res = await saveGeneratedResultToLocal(payload);
     if (!mountedRef.current) return;
     if (res.status === 'saved') {
       setLocalSaveAvailable(true);
-      updateEntrySaveState(entry.id, { saveStatus: 'saved', savedFile: res.imageFile, saveError: undefined });
+      updateEntrySaveState(entry.id, { saveStatus: 'saved', savedFile: res.imageFile, savedTarget: res.targetName ?? 'Downloads', saveError: undefined });
     } else if (res.status === 'unavailable') {
       setLocalSaveAvailable(false);
-      updateEntrySaveState(entry.id, { saveStatus: 'unavailable', saveError: undefined });
+      // 偵測到是純靜態環境，若使用者已授權資料夾則順手改走 File System Access API
+      if (dirHandleRef.current && dirStatusRef.current === 'ready') {
+        const dirRes = await saveGeneratedResultToDirectory(dirHandleRef.current, payload, allowPermissionPrompt);
+        if (!mountedRef.current) return;
+        if (dirRes.status === 'saved') {
+          updateEntrySaveState(entry.id, { saveStatus: 'saved', savedFile: dirRes.imageFile, savedTarget: dirRes.targetName ?? dirHandleRef.current.name, saveError: undefined });
+        } else {
+          updateEntrySaveState(entry.id, { saveStatus: 'failed', saveError: dirRes.error || '寫入資料夾失敗' });
+        }
+      } else {
+        updateEntrySaveState(entry.id, { saveStatus: 'unavailable', saveError: undefined });
+      }
     } else {
       updateEntrySaveState(entry.id, { saveStatus: 'failed', saveError: res.error || '存檔失敗' });
     }
   };
 
   const pushResult = (res: PoseEditResult, kind: ResultEntry['kind'], seed?: number) => {
-    const canAutoSave = !!res.image && localSaveAvailable !== false;
+    const canDirAutoSave = !!dirHandleRef.current && dirStatusRef.current === 'ready';
+    const canAutoSave = !!res.image && (localSaveAvailable !== false || canDirAutoSave);
     const entry: ResultEntry = {
       ...res,
       id: Date.now(),
@@ -493,8 +575,8 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     </section>
 
     <section className="card min-w-0 overflow-hidden lg:sticky lg:top-[4.75rem] lg:max-h-[calc(100vh-6.25rem)] lg:self-start lg:overflow-y-auto" aria-labelledby="pose-result-title">
-      <div className="card-header">
-        <h2 id="pose-result-title" className="card-title">
+      <div className="card-header flex-wrap">
+        <h2 id="pose-result-title" className="card-title flex-wrap">
           <ImageIcon size={15} className="text-sky-300" /> 生成結果
           {localSaveAvailable && (
             <span
@@ -503,6 +585,58 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
             >
               <FolderCheck size={11} /> 自動存檔 Downloads
             </span>
+          )}
+          {localSaveAvailable === false && fsPickerSupported && dirStatus === 'ready' && dirHandle && (
+            <span className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void handlePickSaveDir()}
+                className="chip border-emerald-500/25 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                title={`已啟用自動存檔到本機資料夾「${dirHandle.name}」（點擊可更換資料夾）`}
+              >
+                <FolderCheck size={11} /> 自動存檔：{dirHandle.name}
+              </button>
+              <button
+                type="button"
+                onClick={handleClearSaveDir}
+                className="rounded-full p-0.5 text-slate-400 hover:bg-fg/10 hover:text-fg"
+                title="停用自動存檔資料夾"
+                aria-label="停用自動存檔資料夾"
+              >
+                <X size={11} />
+              </button>
+            </span>
+          )}
+          {localSaveAvailable === false && fsPickerSupported && dirStatus === 'needs-permission' && dirHandle && (
+            <span className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void handleRestoreSaveDir()}
+                className="chip border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                title={`瀏覽器重開後需重新授權一次即可自動存檔至「${dirHandle.name}」`}
+              >
+                <FolderCheck size={11} /> 授權自動存檔（{dirHandle.name}）
+              </button>
+              <button
+                type="button"
+                onClick={handleClearSaveDir}
+                className="rounded-full p-0.5 text-slate-400 hover:bg-fg/10 hover:text-fg"
+                title="移除記憶的資料夾"
+                aria-label="移除記憶的資料夾"
+              >
+                <X size={11} />
+              </button>
+            </span>
+          )}
+          {localSaveAvailable === false && fsPickerSupported && dirStatus === 'none' && (
+            <button
+              type="button"
+              onClick={() => void handlePickSaveDir()}
+              className="btn-ghost h-7 px-2 text-[11px]"
+              title="選取本機資料夾（Chrome／Edge 支援），之後每次生圖直接自動存進該資料夾"
+            >
+              <FolderPlus size={12} /> 設定自動存檔資料夾
+            </button>
           )}
         </h2>
         <div className="flex items-center gap-2">
@@ -572,14 +706,14 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span>{active.kind === 'restyle' ? '風格校正 · ' : ''}{active.usedModel}</span>
                       {active.saveStatus === 'saving' && (
-                        <span className="text-slate-400">正在存至 Downloads…</span>
+                        <span className="text-slate-400">正在自動存檔…</span>
                       )}
                       {active.saveStatus === 'saved' && (
                         <span
                           className="inline-flex items-center gap-1 text-emerald-300"
-                          title={active.savedFile ? `已存檔：Downloads/${active.savedFile}` : '已自動存至 Downloads'}
+                          title={active.savedFile ? `已存檔：${active.savedTarget ?? 'Downloads'}/${active.savedFile}` : `已自動存至 ${active.savedTarget ?? 'Downloads'}`}
                         >
-                          <Check size={12} /> 已存至 Downloads
+                          <Check size={12} /> 已存至 {active.savedTarget ?? 'Downloads'}
                         </span>
                       )}
                       {active.saveStatus === 'failed' && (
@@ -587,7 +721,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                           <span>自動存檔失敗</span>
                           <button
                             type="button"
-                            onClick={() => void autoSaveEntry(active)}
+                            onClick={() => void autoSaveEntry(active, true)}
                             className="inline-flex items-center gap-0.5 underline hover:text-rose-200"
                           >
                             <RefreshCw size={11} /> 重試
