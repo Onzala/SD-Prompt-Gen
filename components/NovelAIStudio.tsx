@@ -439,7 +439,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
             {ucs.map(u => <option key={u.id} value={u.id}>UC Preset：{u.label}</option>)}
           </select>
         </div>
-        <textarea className="input min-h-[52px] resize-y font-mono text-[11px] leading-relaxed" value={negativePrompt}
+        <textarea rows={1} className="input min-h-9 resize-y font-mono text-[11px] leading-relaxed" value={negativePrompt}
           onChange={e => setNegativePrompt(e.target.value)} disabled={loading} aria-label="負面提示詞"
           placeholder="額外不要的東西，例如 realistic, 3d（負面預設會自動加在前面）" />
       </div>
