@@ -5,14 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0b0c18" />
     <script>
-      // 在畫面繪製前套用主題：有存過選擇就用存的，否則跟隨系統設定
+      // 在畫面繪製前套用主題：有存過合法主題就用存的，否則跟隨系統深淺色
       (function () {
+        var valid = { dark: '#0b0c18', light: '#f3f4f8', paper: '#f5efe6', ocean: '#07111c', forest: '#08130f' };
         var theme;
         try { theme = localStorage.getItem('sd_prompt_theme'); } catch (e) {}
-        if (theme !== 'light' && theme !== 'dark') {
+        if (!theme || !valid[theme]) {
           theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
         }
         document.documentElement.dataset.theme = theme;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', valid[theme]);
       })();
     </script>
     <title>AI 繪畫提示詞專家 (SD & NovelAI)</title>

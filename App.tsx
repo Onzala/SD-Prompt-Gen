@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles, Send, History as HistoryIcon, Lightbulb, Square, RefreshCw, AlertCircle, CheckCircle2,
-  KeyRound, ShieldAlert, Palette, X, Wand2, ArrowUpRight, Images, Sun, Moon, ChevronRight, Wand, ImageIcon,
+  KeyRound, ShieldAlert, Palette, X, Wand2, ArrowUpRight, Images, ChevronRight, Wand, ImageIcon,
 } from 'lucide-react';
 import { GeminiModel, PromptFormat, HistoryItem, ModificationSuggestion, type NaiImportRequest } from './types';
 import { generateSDPrompt, getRefinementSuggestions, getStoredApiKey, setStoredApiKey } from './services/geminiService';
@@ -15,6 +15,7 @@ import ApiKeyModal from './components/ApiKeyModal';
 import ModerationStatsModal from './components/ModerationStatsModal';
 import PoseWearLibrary from './components/PoseWearLibrary';
 import PoseEditor from './components/PoseEditor';
+import ThemePicker from './components/ThemePicker';
 import { preparePoseWearReference, type SelectedPoseWearReference } from './services/posewear';
 import { useTheme } from './hooks/useTheme';
 
@@ -46,7 +47,7 @@ const App: React.FC = () => {
   useEffect(() => { localStorage.setItem('sd_prompt_mode', mode); }, [mode]);
   const [isApiKeyOpen, setIsApiKeyOpen] = useState(() => !getStoredApiKey());
 
-  const { theme, toggleTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
   const outputRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
@@ -253,15 +254,7 @@ const App: React.FC = () => {
           </div>
 
           <nav className="flex items-center gap-1.5" aria-label="工具列">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="icon-btn"
-              title={theme === 'dark' ? '切換為淺色模式' : '切換為深色模式'}
-              aria-label={theme === 'dark' ? '切換為淺色模式' : '切換為深色模式'}
-            >
-              {theme === 'dark' ? <Sun size={16} className="text-amber-300" /> : <Moon size={16} className="text-indigo-500" />}
-            </button>
+            <ThemePicker theme={theme} onChange={setTheme} />
             <button
               type="button"
               onClick={() => setIsApiKeyOpen(true)}

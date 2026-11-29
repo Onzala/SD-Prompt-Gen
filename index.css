@@ -12,15 +12,16 @@
   body {
     @apply bg-slate-950 font-sans text-slate-100;
     background-image:
-      radial-gradient(60rem 30rem at 10% -10%, rgba(99, 102, 241, 0.12), transparent 60%),
-      radial-gradient(50rem 30rem at 100% 0%, rgba(168, 85, 247, 0.08), transparent 60%);
+      radial-gradient(60rem 30rem at 10% -10%, rgb(var(--c-indigo-500) / 0.12), transparent 60%),
+      radial-gradient(50rem 30rem at 100% 0%, rgb(var(--c-violet-500) / 0.08), transparent 60%);
     background-attachment: fixed;
   }
 
-  :root[data-theme='light'] body {
+  :root[data-theme='light'] body,
+  :root[data-theme='paper'] body {
     background-image:
-      radial-gradient(60rem 30rem at 10% -10%, rgba(99, 102, 241, 0.10), transparent 60%),
-      radial-gradient(50rem 30rem at 100% 0%, rgba(168, 85, 247, 0.07), transparent 60%);
+      radial-gradient(60rem 30rem at 10% -10%, rgb(var(--c-indigo-500) / 0.10), transparent 60%),
+      radial-gradient(50rem 30rem at 100% 0%, rgb(var(--c-violet-500) / 0.07), transparent 60%);
   }
 
   ::selection {
@@ -60,8 +61,9 @@
     @apply rounded-2xl border border-fg/[0.06] bg-slate-900/70 shadow-[0_1px_0_0_rgba(255,255,255,0.03)_inset] backdrop-blur-sm;
   }
 
-  :root[data-theme='light'] .card {
-    box-shadow: 0 1px 2px rgba(17, 19, 31, 0.04), 0 4px 16px -8px rgba(17, 19, 31, 0.08);
+  :root[data-theme='light'] .card,
+  :root[data-theme='paper'] .card {
+    box-shadow: 0 1px 2px rgb(var(--c-fg) / 0.04), 0 4px 16px -8px rgb(var(--c-fg) / 0.09);
   }
 
   .card-header {
