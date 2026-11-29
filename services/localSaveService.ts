@@ -23,8 +23,13 @@ interface WindowWithDirectoryPicker extends Window {
   showDirectoryPicker?: (options?: {
     id?: string;
     mode?: 'read' | 'readwrite';
-    startIn?: 'desktop' | 'documents' | 'downloads' | 'music' | 'pictures' | 'videos';
+    startIn?: 'desktop' | 'documents' | 'downloads' | 'music' | 'pictures' | 'videos' | FileSystemHandle;
   }) => Promise<DirectoryHandleWithPermission>;
+  showOpenFilePicker?: (options?: {
+    id?: string;
+    multiple?: boolean;
+    startIn?: 'desktop' | 'documents' | 'downloads' | 'music' | 'pictures' | 'videos' | FileSystemHandle;
+  }) => Promise<FileSystemFileHandle[]>;
 }
 
 const IMAGE_DATA_URL_RE = /^data:(image\/(png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
@@ -96,6 +101,48 @@ export async function saveGeneratedResultToLocal(payload: LocalSavePayload): Pro
       status: 'failed',
       error: err instanceof Error ? err.message : '無法連線至本機存檔服務',
     };
+  }
+}
+
+/**
+ * 透過本機 Vite 伺服器開啟專案 Downloads 資料夾（Windows 檔案總管／macOS Finder／Linux 檔案管理員）。
+ */
+export async function openLocalDownloadsFolder(): Promise<boolean> {
+  try {
+    const res = await fetch(new URL('api/local-save/open', window.location.href), {
+      method: 'POST',
+    });
+    if (!res.ok || !isJsonResponse(res)) return false;
+    const data = await res.json() as { ok?: boolean };
+    return data?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 線上版：透過瀏覽器原生系統視窗直接開啟到使用者已選定的本機資料夾（顯示內含圖片與 .txt）。
+ */
+export async function openDirectoryInSystemDialog(dir: DirectoryHandleWithPermission): Promise<void> {
+  const win = window as WindowWithDirectoryPicker;
+  try {
+    if (typeof win.showOpenFilePicker === 'function') {
+      await win.showOpenFilePicker({
+        id: 'sd-prompt-gen-browse',
+        multiple: true,
+        startIn: dir,
+      });
+    } else if (typeof win.showDirectoryPicker === 'function') {
+      await win.showDirectoryPicker({
+        id: 'sd-prompt-gen-browse',
+        mode: 'read',
+        startIn: dir,
+      });
+    }
+  } catch (err: unknown) {
+    // 關閉／取消視窗屬於正常操作
+    if (err instanceof DOMException && err.name === 'AbortError') return;
+    throw err;
   }
 }
 

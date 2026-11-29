@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -94,6 +95,26 @@ const localAutoSavePlugin = (): Plugin => {
 
       if (urlPath === '/api/local-save/status' && req.method === 'GET') {
         sendJson(res, 200, { ok: true, dir: 'Downloads' });
+        return;
+      }
+
+      if (urlPath === '/api/local-save/open' && req.method === 'POST') {
+        void (async () => {
+          try {
+            await fs.mkdir(downloadsDir, { recursive: true });
+            const cmd = process.platform === 'win32'
+              ? 'explorer.exe'
+              : process.platform === 'darwin'
+                ? 'open'
+                : 'xdg-open';
+            const child = spawn(cmd, [downloadsDir], { detached: true, stdio: 'ignore' });
+            child.unref();
+            sendJson(res, 200, { ok: true });
+          } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : '無法開啟資料夾';
+            sendJson(res, 500, { ok: false, error: message });
+          }
+        })();
         return;
       }
 

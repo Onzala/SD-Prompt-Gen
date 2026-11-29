@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   PersonStanding, X, Download, Square, Sparkles, AlertCircle, FlaskConical, Info, Palette, ScanSearch, Brush, Plus,
-  ImageIcon, PackageOpen, Expand, FolderCheck, FolderPlus, Check, RefreshCw,
+  ImageIcon, PackageOpen, Expand, FolderCheck, FolderPlus, FolderOpen, Check, RefreshCw,
 } from 'lucide-react';
 import PoseWearLibrary from './PoseWearLibrary';
 import ImageSlot from './ImageSlot';
@@ -10,9 +10,10 @@ import NovelAIStudio from './NovelAIStudio';
 import ImageViewer from './ImageViewer';
 import { zipSync, strToU8 } from 'fflate';
 import {
-  checkLocalSaveAvailable, isDirectoryPickerSupported, loadRememberedDirectory, pickAutoSaveDirectory,
-  queryDirectoryPermission, rememberDirectory, requestDirectoryPermission, saveGeneratedResultToDirectory,
-  saveGeneratedResultToLocal, type DirectoryHandleWithPermission,
+  checkLocalSaveAvailable, isDirectoryPickerSupported, loadRememberedDirectory, openDirectoryInSystemDialog,
+  openLocalDownloadsFolder, pickAutoSaveDirectory, queryDirectoryPermission, rememberDirectory,
+  requestDirectoryPermission, saveGeneratedResultToDirectory, saveGeneratedResultToLocal,
+  type DirectoryHandleWithPermission,
 } from '../services/localSaveService';
 import { preparePoseWearReference, referenceName, type SelectedPoseWearReference } from '../services/posewear';
 import {
@@ -171,6 +172,19 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     setDirHandle(null);
     setDirStatus('none');
     void rememberDirectory(null);
+  };
+
+  const handleOpenSaveDir = async () => {
+    try {
+      if (localSaveAvailable) {
+        const ok = await openLocalDownloadsFolder();
+        if (!ok) setWarning('無法開啟本機 Downloads 資料夾。');
+      } else if (dirHandle) {
+        await openDirectoryInSystemDialog(dirHandle);
+      }
+    } catch (e: any) {
+      setWarning(e?.message || '無法開啟資料夾。');
+    }
   };
   useEffect(() => {
     if (!showAdult) {
@@ -579,31 +593,51 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
         <h2 id="pose-result-title" className="card-title flex-wrap">
           <ImageIcon size={15} className="text-sky-300" /> 生成結果
           {localSaveAvailable && (
-            <span
-              className="chip border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
-              title="每次生成圖片都會自動將圖片與參數文字存進專案 Downloads 資料夾"
-            >
-              <FolderCheck size={11} /> 自動存檔 Downloads
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="chip border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+                title="每次生成圖片都會自動將圖片與參數文字存進專案 Downloads 資料夾"
+              >
+                <FolderCheck size={11} /> 自動存檔 Downloads
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleOpenSaveDir()}
+                className="btn-ghost h-7 px-2 text-[11px]"
+                title="在檔案總管開啟 Downloads 資料夾"
+              >
+                <FolderOpen size={12} /> 打開資料夾
+              </button>
             </span>
           )}
           {localSaveAvailable === false && fsPickerSupported && dirStatus === 'ready' && dirHandle && (
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => void handlePickSaveDir()}
+                  className="chip border-emerald-500/25 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
+                  title={`已啟用自動存檔到本機資料夾「${dirHandle.name}」（點擊可更換資料夾）`}
+                >
+                  <FolderCheck size={11} /> 自動存檔：{dirHandle.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearSaveDir}
+                  className="rounded-full p-0.5 text-slate-400 hover:bg-fg/10 hover:text-fg"
+                  title="停用自動存檔資料夾"
+                  aria-label="停用自動存檔資料夾"
+                >
+                  <X size={11} />
+                </button>
+              </span>
               <button
                 type="button"
-                onClick={() => void handlePickSaveDir()}
-                className="chip border-emerald-500/25 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20"
-                title={`已啟用自動存檔到本機資料夾「${dirHandle.name}」（點擊可更換資料夾）`}
+                onClick={() => void handleOpenSaveDir()}
+                className="btn-ghost h-7 px-2 text-[11px]"
+                title={`以系統視窗開啟「${dirHandle.name}」資料夾檢視已存檔案`}
               >
-                <FolderCheck size={11} /> 自動存檔：{dirHandle.name}
-              </button>
-              <button
-                type="button"
-                onClick={handleClearSaveDir}
-                className="rounded-full p-0.5 text-slate-400 hover:bg-fg/10 hover:text-fg"
-                title="停用自動存檔資料夾"
-                aria-label="停用自動存檔資料夾"
-              >
-                <X size={11} />
+                <FolderOpen size={12} /> 打開資料夾
               </button>
             </span>
           )}
