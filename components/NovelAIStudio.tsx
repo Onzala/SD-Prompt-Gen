@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Sparkles, Square, KeyRound, Coins, BarChart3, ExternalLink, Eye, EyeOff, Plus, Trash2, ScanSearch, Users, ImageIcon, Settings2, Info, Dices, Wand2, Shirt,
-  PersonStanding,
+  PersonStanding, ChevronDown,
 } from 'lucide-react';
 import ImageSlot from './ImageSlot';
 import type { NaiImportRequest } from '../types';
@@ -40,17 +40,66 @@ const newCharacter = (prompt = 'girl', x = 0.5, y = 0.5, uc = ''): NaiCharacter 
 // 避免切換 Gemini／NovelAI 分頁重新掛載時重複處理同一筆導入
 let lastHandledImportNonce = 0;
 
-const Section = ({ icon, title, note, children, tone = 'default' }: {
-  icon: React.ReactNode; title: string; note?: React.ReactNode; children: React.ReactNode; tone?: 'default' | 'accent';
+// 各區塊的展開／收起狀態，記在瀏覽器
+const COLLAPSE_STORAGE = 'sd_prompt_nai_collapsed';
+const loadCollapsed = (): Record<string, boolean> => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(COLLAPSE_STORAGE) || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+const useCollapsed = (key?: string) => {
+  const [collapsed, setCollapsed] = useState(() => !!key && loadCollapsed()[key] === true);
+  const toggle = () => {
+    if (!key) return;
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      localStorage.setItem(COLLAPSE_STORAGE, JSON.stringify({ ...loadCollapsed(), [key]: next }));
+    } catch {
+      /* 無痕模式等情況可能無法寫入 */
+    }
+  };
+  return [collapsed, toggle] as const;
+};
+
+const CollapseToggle = ({ collapsed, onToggle, controls, className = '', children }: {
+  collapsed: boolean; onToggle: () => void; controls: string; className?: string; children: React.ReactNode;
 }) => (
-  <div className={`space-y-3 rounded-xl border p-3 ${tone === 'accent' ? 'border-sky-500/20 bg-sky-500/[0.04]' : 'border-fg/[0.06] bg-fg/[0.015]'}`}>
-    <div className="flex items-center justify-between gap-2">
-      <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">{icon} {title}</div>
-      {note && <div className="text-[11px] text-slate-500">{note}</div>}
-    </div>
+  <button type="button" onClick={onToggle} aria-expanded={!collapsed} aria-controls={controls}
+    className={`flex min-w-0 items-center gap-1.5 text-left hover:text-fg ${className}`}>
+    <ChevronDown size={14} className={`shrink-0 text-slate-400 transition-transform ${collapsed ? '-rotate-90' : ''}`} />
     {children}
-  </div>
+  </button>
 );
+
+// 有 collapseKey 才能收起；收起時內容只隱藏不卸載，已填的設定會保留並照常送出，所以用 summary 標示
+const Section = ({ icon, title, note, children, tone = 'default', collapseKey, summary }: {
+  icon: React.ReactNode; title: string; note?: React.ReactNode; children: React.ReactNode; tone?: 'default' | 'accent';
+  collapseKey?: string; summary?: React.ReactNode;
+}) => {
+  const [collapsed, toggle] = useCollapsed(collapseKey);
+  const bodyId = `nai-section-${collapseKey}`;
+  return (
+    <div className={`space-y-3 rounded-xl border p-3 ${tone === 'accent' ? 'border-sky-500/20 bg-sky-500/[0.04]' : 'border-fg/[0.06] bg-fg/[0.015]'}`}>
+      <div className="flex items-center justify-between gap-2">
+        {collapseKey ? (
+          <CollapseToggle collapsed={collapsed} onToggle={toggle} controls={bodyId} className="flex-1 text-xs font-medium text-slate-200">
+            {icon} {title}
+          </CollapseToggle>
+        ) : (
+          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-200">{icon} {title}</div>
+        )}
+        {collapsed
+          ? summary && <div className="min-w-0 truncate text-[11px] text-amber-300">{summary}</div>
+          : note && <div className="text-[11px] text-slate-500">{note}</div>}
+      </div>
+      <div id={collapseKey ? bodyId : undefined} hidden={collapsed} className={collapsed ? undefined : 'space-y-3'}>{children}</div>
+    </div>
+  );
+};
 
 const Segmented = <T extends string>({ value, options, onChange, disabled, label }: {
   value: T; options: { id: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; disabled?: boolean; label: string;
@@ -198,6 +247,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const [seedText, setSeedText] = useState('');
   const [sampler, setSampler] = useState('k_euler_ancestral');
   const [noiseSchedule, setNoiseSchedule] = useState('karras');
+  const [negCollapsed, toggleNeg] = useCollapsed('negative');
   const [cfgRescale, setCfgRescale] = useState(0);
   const [varietyPlus, setVarietyPlus] = useState(false);
 
@@ -373,7 +423,8 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   return (
     <div className="space-y-4">
       {/* 拆解圖片 */}
-      <Section icon={<ScanSearch size={13} className="text-sky-300" />} title="從圖片拆解到各欄位" note="用 Gemini 分析，費用很低" tone="accent">
+      <Section icon={<ScanSearch size={13} className="text-sky-300" />} title="從圖片拆解到各欄位" note="用 Gemini 分析，費用很低" tone="accent"
+        collapseKey="decompose" summary={busy === 'decompose' ? '拆解中…' : decomposeImage ? '已放圖片' : undefined}>
         <ImageSlot label="要拆解的圖" hint="會拆成基本 prompt、各角色、位置、負面與尺寸，並覆蓋目前內容"
           image={decomposeImage} onChange={img => { setDecomposeImage(img); setBreakdown(null); }} disabled={loading} />
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-400">
@@ -447,13 +498,18 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
 
       <div>
         <div className="field-label">
-          <span>Undesired Content（負面）</span>
-          <select className="input h-7 w-auto py-0 text-[11px]" value={medium ? 'heavy' : ucPreset} disabled={loading || medium}
+          <CollapseToggle collapsed={negCollapsed} onToggle={toggleNeg} controls="nai-negative">
+            <span className="truncate">
+              Undesired Content（負面）
+              {negCollapsed && negativePrompt.trim() && <span className="text-amber-300">　已填，仍會送出</span>}
+            </span>
+          </CollapseToggle>
+          <select hidden={negCollapsed} className="input h-7 w-auto py-0 text-[11px]" value={medium ? 'heavy' : ucPreset} disabled={loading || medium}
             onChange={e => setUcPreset(e.target.value)} aria-label="UC Preset" title={medium ? 'Medium effort 固定用 Heavy' : undefined}>
             {ucs.map(u => <option key={u.id} value={u.id}>UC Preset：{u.label}</option>)}
           </select>
         </div>
-        <textarea rows={1} className="input min-h-9 resize-y font-mono text-[11px] leading-relaxed" value={negativePrompt}
+        <textarea id="nai-negative" hidden={negCollapsed} rows={1} className="input min-h-9 resize-y font-mono text-[11px] leading-relaxed" value={negativePrompt}
           onChange={e => setNegativePrompt(e.target.value)} disabled={loading} aria-label="負面提示詞"
           placeholder="額外不要的東西，例如 realistic, 3d（負面預設會自動加在前面）" />
       </div>
@@ -532,7 +588,8 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
 
       {/* 姿勢助手 */}
       <Section icon={<PersonStanding size={13} className="text-emerald-300" />} title="姿勢 → 標籤"
-        note="NovelAI 看不懂姿勢圖，由 Gemini 轉成標籤">
+        note="NovelAI 看不懂姿勢圖，由 Gemini 轉成標籤"
+        collapseKey="pose" summary={busy === 'poseTags' ? '轉換中…' : poseReady ? '已選姿勢，未轉成標籤' : undefined}>
         <div className="flex gap-1" role="tablist" aria-label="姿勢來源">
           {([['library', '素材庫'], ['upload', '上傳圖片'], ['text', '文字描述']] as const).map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={poseMode === id} onClick={() => setPoseMode(id)} disabled={loading}
@@ -567,6 +624,8 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
 
       {/* 參考圖 */}
       <Section icon={<ImageIcon size={13} className="text-fuchsia-300" />} title="Reference Images"
+        collapseKey="references"
+        summary={[img2img && 'Image2Image', refImage && '角色參考', hasOutfit && '服裝'].filter(Boolean).join('、') || undefined}
         note={refCount ? `Precise Reference ${refCount} 張，每次 +${refCount * 5} Anlas` : undefined}>
         <div className="space-y-2">
           <div className="field-label"><span>Image2Image（以這張圖為底重畫）</span></div>
