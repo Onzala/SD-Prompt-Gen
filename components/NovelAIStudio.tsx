@@ -15,7 +15,7 @@ import {
 } from '../services/poseEditService';
 import {
   NAI_MODELS, NAI_NOISE_SCHEDULES, NAI_SAMPLERS, NAI_SIZE_PRESETS, buildNaiPrompts, defaultNoiseSchedule, defaultPreferSameOutfit,
-  estimateAnlas, getNaiPlan, setNaiPlan, naiVersion, type NaiPlan, generateNovelAIImage, getNovelAIToken, gridLabel, isOpusFree, modelCaps, qualityPresets, referenceDescription, setNovelAIToken,
+  estimateAnlas, getNaiPlan, setNaiPlan, naiVersion, type NaiPlan, generateNovelAIImage, getNovelAIToken, gridLabel, isOpusFree, maxSamples, modelCaps, qualityPresets, referenceDescription, setNovelAIToken,
   snapToGrid, ucPresets, type NaiCharacter, type NaiReference, type NaiReferenceMode,
 } from '../services/novelaiService';
 
@@ -29,7 +29,7 @@ interface Props {
   busy: string | null;
   run: (kind: string, task: RunTask, needGemini: boolean) => void;
   stop: () => void;
-  onResult: (result: { image: string; usedModel: string; text: string }, seed: number) => void;
+  onResult: (result: { image: string; usedModel: string; text: string }, seed: number, batchNo?: number) => void;
   importRequest?: NaiImportRequest | null;
 }
 
@@ -250,6 +250,10 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const [negCollapsed, toggleNeg] = useCollapsed('negative');
   const [cfgRescale, setCfgRescale] = useState(0);
   const [varietyPlus, setVarietyPlus] = useState(false);
+  // 一次生幾張；每次開啟都從 1 開始，避免不小心扣點
+  const [samplesWanted, setSamplesWanted] = useState(1);
+  const sampleLimit = maxSamples(width, height);
+  const samples = Math.min(samplesWanted, sampleLimit);
 
   const caps = modelCaps(model);
   const hasOutfit = outfitSel.length > 0;
@@ -265,7 +269,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const costFor = (opus: boolean) => estimateAnlas({
     model, medium, width, height, steps: medium ? 14 : steps,
     img2imgStrength: img2img ? img2imgStrength : undefined,
-    referenceCount, opus,
+    referenceCount, samples, opus,
   });
   const cost = costFor(plan === 'opus');
   const refCount = (refImage ? 1 : 0) + (hasOutfit && caps.outfitReference ? 1 : 0);
@@ -400,12 +404,17 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
         token, model, effort: effectiveEffort, furry, prompt: p, negativePrompt: neg, qualityPreset, ucPreset, transparent,
         characters: chars, useCoords, references, fidelity: refFidelity, width, height, steps, scale, sampler, noiseSchedule,
         cfgRescale, varietyPlus, img2img: img2img ? { image: img2img, strength: img2imgStrength, noise: img2imgNoise } : undefined,
-        seed, signal,
+        seed, samples, signal,
       });
       const label = NAI_MODELS.find(m => m.id === model)?.label ?? model;
       // NovelAI 已經產出圖片，所以即使這時按了停止也要記
-      recordNaiUsage({
-        model: `${label}${medium ? ' Medium' : ''}`, free: cost.opusFree, anlas: cost.total, noOpusAnlas: costFor(false).total,
+      res.images.forEach((_, i) => {
+        const free = cost.opusFree && i === 0;
+        recordNaiUsage({
+          model: `${label}${medium ? ' Medium' : ''}`, free,
+          anlas: (free ? 0 : cost.perImage) + cost.referencesPerImage,
+          noOpusAnlas: cost.perImage + cost.referencesPerImage,
+        });
       });
       if (signal.aborted) return;
       const lines = [
@@ -416,7 +425,11 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
         img2img ? `img2img: strength ${img2imgStrength}, noise ${img2imgNoise}` : '',
         `${width}×${height} · ${medium ? '14 steps（Medium）' : `${steps} steps`} · guidance ${scale} · ${sampler}`,
       ].filter(Boolean);
-      onResult({ image: res.image, usedModel: `NovelAI ${label}${medium ? ' Medium' : ''} · seed ${res.seed}`, text: lines.join('\n') }, res.seed);
+      // 新結果會排在最前面，所以倒著放，讓第 1 張在最前並成為目前顯示的圖
+      res.images.map((r, i) => ({ ...r, no: i + 1 })).reverse().forEach(({ image, seed: imageSeed, no }) => onResult(
+        { image, usedModel: `NovelAI ${label}${medium ? ' Medium' : ''} · seed ${imageSeed}`, text: lines.join('\n') },
+        imageSeed, res.images.length > 1 ? no : undefined,
+      ));
     }, false);
   };
 
@@ -694,7 +707,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
 
       {/* 圖片設定 */}
       <Section icon={<Settings2 size={13} className="text-slate-300" />} title="Image Settings"
-        note={<span className={free ? 'text-emerald-300' : 'text-amber-300'}>{free ? 'Opus 免 Anlas 範圍' : '會扣 Anlas'}{refCount ? '（參考圖另計）' : ''}</span>}>
+        note={<span className={free ? 'text-emerald-300' : 'text-amber-300'}>{free ? (samples > 1 ? 'Opus 只免第 1 張' : 'Opus 免 Anlas 範圍') : '會扣 Anlas'}{refCount ? '（參考圖另計）' : ''}</span>}>
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
           <label className="min-w-0">
             <span className="field-label">Resolution</span>
@@ -805,7 +818,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
       <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-500">
         <Info size={12} className="mt-0.5 shrink-0" />
         <span>
-          需要 NovelAI 訂閱。沒有做的官方功能：Vibe Transfer（只有 V4.5，需另外編碼並扣 Anlas）、Inpaint（要畫遮罩）、Enhance、一次多張。
+          需要 NovelAI 訂閱。沒有做的官方功能：Vibe Transfer（只有 V4.5，需另外編碼並扣 Anlas）、Inpaint（要畫遮罩）、Enhance。
           依服務條款，每次生成都必須由你按下按鈕觸發。
         </span>
       </p>
@@ -816,8 +829,11 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
             <Coins size={13} className="shrink-0 text-amber-400" />
             <span>
               預估 <b className="text-sm text-fg">{cost.total}</b> Anlas
-              {cost.opusFree && <span className="text-emerald-300">（Opus 免費{cost.references ? `，Precise Reference +${cost.references}` : ''}）</span>}
-              {!cost.opusFree && cost.references > 0 && <span className="text-slate-500">（生圖 {cost.generation}＋參考圖 {cost.references}）</span>}
+              {cost.opusFree && (samples > 1
+                ? <span className="text-amber-300">（第 1 張 Opus 免費，另 {samples - 1} 張各 {cost.perImage}{cost.references ? `，Precise Reference +${cost.references}` : ''}）</span>
+                : <span className="text-emerald-300">（Opus 免費{cost.references ? `，Precise Reference +${cost.references}` : ''}）</span>)}
+              {!cost.opusFree && samples > 1 && <span className="text-slate-500">（{samples} 張，每張 {cost.perImage + cost.referencesPerImage}）</span>}
+              {!cost.opusFree && samples === 1 && cost.references > 0 && <span className="text-slate-500">（生圖 {cost.generation}＋參考圖 {cost.references}）</span>}
             </span>
             <select value={plan} onChange={e => changePlan(e.target.value as NaiPlan)} aria-label="我的 NovelAI 方案"
               className="rounded-md border border-fg/[0.08] bg-slate-950/60 px-1.5 py-0.5 text-[11px] text-slate-300">
@@ -840,11 +856,20 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
             <div className="text-slate-500">V5 在 Opus 也有用量上限，超過後每張都會扣 Anlas，這裡無法得知剩餘額度。</div>
           )}
         </div>
-        <button type="button" onClick={loading ? stop : handleGenerate} disabled={!loading && !canGenerate}
-          className={loading ? 'btn h-10 bg-rose-500/90 px-5 text-sm text-white hover:bg-rose-500' : 'btn-primary h-10 px-5 text-sm'}>
-          {loading ? <Square size={14} fill="currentColor" /> : <Sparkles size={15} />}
-          {loading ? '停止' : img2img ? '生成（Image2Image）' : '生成'}
-        </button>
+        <div className="flex shrink-0 items-center gap-3">
+          <label className="flex items-center gap-1.5 text-[11px] text-slate-400" title={`一次送出就生成多張，這個尺寸最多 ${sampleLimit} 張`}>
+            張數
+            <select value={samples} disabled={loading} onChange={e => setSamplesWanted(Number(e.target.value))} aria-label="一次生成張數"
+              className="input h-9 w-auto py-0 text-xs">
+              {Array.from({ length: sampleLimit }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+            </select>
+          </label>
+          <button type="button" onClick={loading ? stop : handleGenerate} disabled={!loading && !canGenerate}
+            className={loading ? 'btn h-10 bg-rose-500/90 px-5 text-sm text-white hover:bg-rose-500' : 'btn-primary h-10 px-5 text-sm'}>
+            {loading ? <Square size={14} fill="currentColor" /> : <Sparkles size={15} />}
+            {loading ? '停止' : `生成${samples > 1 ? ` ${samples} 張` : ''}${img2img ? '（Image2Image）' : ''}`}
+          </button>
+        </div>
       </div>
       <NaiUsageModal isOpen={isUsageOpen} onClose={() => setIsUsageOpen(false)} />
     </div>

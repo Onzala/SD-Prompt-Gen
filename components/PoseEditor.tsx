@@ -41,6 +41,7 @@ interface ResultEntry extends PoseEditResult {
   id: number;
   kind: 'pose' | 'restyle' | 'nai' | 'upscale';
   seed?: number;
+  batchNo?: number; // 一次多張時的第幾張，讓檔名不重複
   saveStatus?: SaveStatus;
   savedFile?: string;
   savedTarget?: string;
@@ -221,7 +222,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const stop = () => abortRef.current?.abort();
 
   const fileBase = (entry: ResultEntry) =>
-    `pose-${entry.kind}-${new Date(entry.id).toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
+    `pose-${entry.kind}-${new Date(entry.id).toISOString().replace(/[:.]/g, '-').slice(0, 19)}${entry.batchNo ? `-${entry.batchNo}` : ''}`;
   const imageExt = (dataUrl: string) => dataUrl.match(/^data:image\/(\w+)/)?.[1]?.replace('jpeg', 'jpg') ?? 'png';
   const entryInfoText = (entry: ResultEntry) =>
     [entry.usedModel, entry.seed != null ? `seed: ${entry.seed}` : '', entry.text ?? ''].filter(Boolean).join('\n');
@@ -279,14 +280,17 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     }
   };
 
-  const pushResult = (res: PoseEditResult, kind: ResultEntry['kind'], seed?: number) => {
+  const lastIdRef = useRef(0);
+  const pushResult = (res: PoseEditResult, kind: ResultEntry['kind'], seed?: number, batchNo?: number) => {
+    lastIdRef.current = Math.max(Date.now(), lastIdRef.current + 1); // 同一毫秒放入多張時也不重複
     const canDirAutoSave = !!dirHandleRef.current && dirStatusRef.current === 'ready';
     const canAutoSave = !!res.image && (localSaveAvailable !== false || canDirAutoSave);
     const entry: ResultEntry = {
       ...res,
-      id: Date.now(),
+      id: lastIdRef.current,
       kind,
       seed,
+      batchNo,
       saveStatus: res.image ? (canAutoSave ? 'saving' : 'unavailable') : undefined,
     };
     setResults(prev => [entry, ...prev]);
@@ -458,7 +462,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
             busy={busy}
             run={run}
             stop={stop}
-            onResult={(res, seed) => pushResult(res, 'nai', seed)}
+            onResult={(res, seed, batchNo) => pushResult(res, 'nai', seed, batchNo)}
             importRequest={naiImport}
           />
         ) : (<>
