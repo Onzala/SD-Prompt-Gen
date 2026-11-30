@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Sparkles, Square, KeyRound, Coins, ExternalLink, Eye, EyeOff, Plus, Trash2, ScanSearch, Users, ImageIcon, Settings2, Info, Dices, Wand2, Shirt,
+  Sparkles, Square, KeyRound, Coins, BarChart3, ExternalLink, Eye, EyeOff, Plus, Trash2, ScanSearch, Users, ImageIcon, Settings2, Info, Dices, Wand2, Shirt,
   PersonStanding,
 } from 'lucide-react';
 import ImageSlot from './ImageSlot';
 import type { NaiImportRequest } from '../types';
 import PoseWearLibrary from './PoseWearLibrary';
 import NaiSyntaxGuide from './NaiSyntaxGuide';
+import NaiUsageModal from './NaiUsageModal';
+import { recordNaiUsage } from '../services/naiUsage';
 import { preparePoseWearReference, type SelectedPoseWearReference } from '../services/posewear';
 import {
   decomposeImageForNovelAI, fallbackSplitPromptForNovelAI, hasCJK, poseToDanbooruTags, splitPromptForNovelAI, textToDanbooruTags, type PoseSource,
@@ -100,6 +102,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const [token, setToken] = useState(() => getNovelAIToken());
   // 我的方案（決定估算是否套用 Opus 免費）
   const [plan, setPlan] = useState<NaiPlan>(() => getNaiPlan());
+  const [isUsageOpen, setIsUsageOpen] = useState(false);
   const changePlan = (next: NaiPlan) => { setPlan(next); setNaiPlan(next); };
   const [tokenDraft, setTokenDraft] = useState('');
   const [showToken, setShowToken] = useState(false);
@@ -349,8 +352,12 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
         cfgRescale, varietyPlus, img2img: img2img ? { image: img2img, strength: img2imgStrength, noise: img2imgNoise } : undefined,
         seed, signal,
       });
-      if (signal.aborted) return;
       const label = NAI_MODELS.find(m => m.id === model)?.label ?? model;
+      // NovelAI 已經產出圖片，所以即使這時按了停止也要記
+      recordNaiUsage({
+        model: `${label}${medium ? ' Medium' : ''}`, free: cost.opusFree, anlas: cost.total, noOpusAnlas: costFor(false).total,
+      });
+      if (signal.aborted) return;
       const lines = [
         `prompt: ${res.prompt}`,
         ...chars.filter(c => c.enabled && c.prompt.trim()).map((c, i) => `角色 ${i + 1}: ${c.prompt}${c.uc ? ` ／ 負面: ${c.uc}` : ''}`),
@@ -758,6 +765,10 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
               <option value="opus">我的方案：Opus</option>
               <option value="other">我的方案：Tablet／Scroll</option>
             </select>
+            <button type="button" onClick={() => setIsUsageOpen(true)}
+              className="inline-flex items-center gap-1 rounded-md border border-fg/[0.08] px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-fg/[0.06] hover:text-fg">
+              <BarChart3 size={11} /> 用量紀錄
+            </button>
           </div>
           <div className="text-slate-500">
             剩餘 Anlas 請到{' '}
@@ -776,6 +787,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
           {loading ? '停止' : img2img ? '生成（Image2Image）' : '生成'}
         </button>
       </div>
+      <NaiUsageModal isOpen={isUsageOpen} onClose={() => setIsUsageOpen(false)} />
     </div>
   );
 }
