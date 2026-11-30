@@ -21,7 +21,8 @@ export interface NaiUsageRecord {
 /** days['2026-11-30']['V5 Full'] = 當天該模型的累計 */
 type UsageDays = Record<string, Record<string, NaiUsageCounts>>;
 
-const DAYS_STORAGE = 'sd_prompt_nai_usage';
+const DAYS_STORAGE = 'sd_prompt_nai_usage_v2';
+const LEGACY_DAYS_STORAGE = 'sd_prompt_nai_usage'; // V5 少乘 1.5 的舊估算；轉換後保留作備份
 const START_STORAGE = 'sd_prompt_nai_usage_start';
 export const DEFAULT_PERIOD_START = '2026-11-30';
 export const PERIOD_DAYS = 30; // NovelAI 付款後 30 天續約
@@ -45,10 +46,44 @@ export const localDateKey = (d = new Date()) =>
 const toDayNumber = (key: string) => Math.floor(Date.parse(`${key}T00:00:00Z`) / DAY_MS);
 const fromDayNumber = (n: number) => new Date(n * DAY_MS).toISOString().slice(0, 10);
 
+const parseDays = (raw: string | null): UsageDays => {
+  try {
+    const parsed = JSON.parse(raw || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+// 舊紀錄只有合計，沒有每張的尺寸與步數，所以重算是近似值
+const MEDIUM_RATIO = ((2.951823174884865 + 0.5753298233447344 * 23) / 1.75) * 1.5 / (2.951823174884865 + 0.5753298233447344 * 14);
+const rescaleV5 = (model: string, counts: NaiUsageCounts): NaiUsageCounts => {
+  if (!model.startsWith('V5')) return counts;
+  // 免費張數的生圖成本 = 沒有 Opus 的合計 − 實際扣的合計（參考圖兩邊都有，會互相抵銷）
+  const freeCost = counts.noOpusAnlas - counts.anlas;
+  const rescale = (cost: number, images: number) => {
+    if (model.endsWith(' Medium')) return Math.round(cost * MEDIUM_RATIO);
+    const each = cost / images; // 能平均整除時（通常是尺寸步數都相同）逐張進位，與新公式一致
+    return images > 0 && Number.isInteger(each) ? Math.ceil(each * 1.5) * images : Math.round(cost * 1.5);
+  };
+  const paidImages = counts.images - counts.freeImages;
+  // 全部免費時，實際扣的只有參考圖，價格不變；否則無法拆開，整筆視為生圖
+  const anlas = paidImages > 0 ? rescale(counts.anlas, paidImages) : counts.anlas;
+  return { ...counts, anlas, noOpusAnlas: anlas + rescale(freeCost, counts.freeImages) };
+};
+
+const migrateDays = (old: UsageDays): UsageDays =>
+  Object.fromEntries(Object.entries(old).map(([date, byModel]) => [
+    date, Object.fromEntries(Object.entries(byModel).map(([model, counts]) => [model, rescaleV5(model, counts)])),
+  ]));
+
 const loadDays = (): UsageDays => {
   try {
-    const parsed = JSON.parse(localStorage.getItem(DAYS_STORAGE) || '{}');
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    const saved = localStorage.getItem(DAYS_STORAGE);
+    if (saved !== null) return parseDays(saved);
+    const migrated = migrateDays(parseDays(localStorage.getItem(LEGACY_DAYS_STORAGE)));
+    localStorage.setItem(DAYS_STORAGE, JSON.stringify(migrated));
+    return migrated;
   } catch {
     return {};
   }
@@ -77,6 +112,7 @@ export const recordNaiUpscale = (anlas: number, date = localDateKey()) =>
 
 export const clearNaiUsage = () => {
   try {
+    localStorage.removeItem(LEGACY_DAYS_STORAGE); // 一併刪除備份，避免之後又被轉換回來
     localStorage.removeItem(DAYS_STORAGE);
   } catch {
     /* ignore */

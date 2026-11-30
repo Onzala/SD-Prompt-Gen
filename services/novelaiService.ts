@@ -171,8 +171,8 @@ export const isOpusFree = (width: number, height: number, steps: number) => widt
 
 // ==========================================
 // Anlas 估算
-// 官方沒有公開公式；以下是 NovelAI 網頁版使用、社群整理出的公式（V3 之後通用），
-// 實際扣點可能有 ±1 的誤差。Precise Reference 依官方文件每張 +5。
+// 官方沒有公開公式；以下與 NovelAI 網頁版前端的計算一致（2026-11-30 核對）：
+// V5 為 V4.5 的 1.5 倍；V5 Medium 以 23 步計價再除以 1.75，不看實際的 14 步。Precise Reference 每張 +5。
 // ==========================================
 export interface NaiCostEstimate {
   generation: number;   // 生圖本身
@@ -182,6 +182,8 @@ export interface NaiCostEstimate {
 }
 
 export const estimateAnlas = (opts: {
+  model: string;
+  medium: boolean;          // V5 Full 的 Medium effort
   width: number;
   height: number;
   steps: number;
@@ -190,10 +192,11 @@ export const estimateAnlas = (opts: {
   opus: boolean;
 }): NaiCostEstimate => {
   const pixels = opts.width * opts.height;
-  const base = Math.ceil(2.951823174884865e-6 * pixels + 5.753298233447344e-7 * pixels * opts.steps);
+  const rawCost = (steps: number) => 2.951823174884865e-6 * pixels + 5.753298233447344e-7 * pixels * steps;
+  const base = (opts.medium ? rawCost(23) / 1.75 : Math.ceil(rawCost(opts.steps))) * (naiVersion(opts.model) === '5' ? 1.5 : 1);
   let generation = opts.img2imgStrength != null
     ? Math.max(Math.ceil(base * opts.img2imgStrength), 2)
-    : Math.max(base, 2);
+    : Math.max(Math.ceil(base), 2);
   // Opus 免費：一次一張、沒有底圖、面積 ≤ 1024×1024、步數 ≤ 28
   const opusFree = opts.opus && opts.img2imgStrength == null && isOpusFree(opts.width, opts.height, opts.steps);
   if (opusFree) generation = 0;

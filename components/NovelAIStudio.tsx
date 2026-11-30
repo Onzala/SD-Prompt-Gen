@@ -263,7 +263,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const free = isOpusFree(width, height, medium ? 14 : steps);
   const referenceCount = (refImage ? 1 : 0) + (hasOutfit && caps.outfitReference ? 1 : 0);
   const costFor = (opus: boolean) => estimateAnlas({
-    width, height, steps: medium ? 14 : steps,
+    model, medium, width, height, steps: medium ? 14 : steps,
     img2imgStrength: img2img ? img2imgStrength : undefined,
     referenceCount, opus,
   });
