@@ -14,6 +14,7 @@
 
 const TOKEN_STORAGE = 'sd_prompt_novelai_token';
 const ENDPOINT = 'https://image.novelai.net/ai/generate-image';
+const UPSCALE_ENDPOINT = 'https://image.novelai.net/ai/upscale';
 
 export const getNovelAIToken = (): string => {
   try {
@@ -199,6 +200,18 @@ export const estimateAnlas = (opts: {
   const references = opts.referenceCount * 5;
   return { generation, references, total: generation + references, opusFree };
 };
+
+// ==========================================
+// Upscale（官方放大工具）
+// 規格與計價取自 NovelAI 網頁版（2026-11-30）：固定 2×、依「輸入」面積計價、Opus 沒有免費額度。
+// ==========================================
+export const UPSCALE_FACTOR = 2;
+const UPSCALE_MODEL = 'nai-diffusion-5-curated'; // 官方網頁固定送這個模型，與生圖用的模型無關
+const UPSCALE_PRICES: [maxPixels: number, anlas: number][] = [[1048576, 1], [1747627, 2], [2446678, 3], [3145728, 4]];
+
+/** 放大要花的 Anlas；超過 1536×2048 的面積時官方不接受，回傳 null */
+export const estimateUpscaleAnlas = (width: number, height: number): number | null =>
+  UPSCALE_PRICES.find(([max]) => width * height > 0 && width * height <= max)?.[1] ?? null;
 
 // ==========================================
 // 使用者的 NovelAI 方案（用來決定估算是否套用 Opus 免費）
@@ -397,6 +410,43 @@ const friendlyNaiError = async (response: Response) => {
   }
 };
 
+/** 回應可能是 JSON（base64）、圖片或 zip */
+const readNaiImage = async (response: Response): Promise<{ image: string; seed?: number }> => {
+  const type = response.headers.get('content-type') || '';
+  if (type.includes('application/json')) {
+    const json = await response.json();
+    const first = json?.images?.[0];
+    const b64 = typeof first === 'string' ? first : first?.image;
+    if (!b64) throw new Error('NovelAI 沒有回傳圖片。');
+    const mime = b64.startsWith('UklGR') ? 'image/webp' : 'image/png';
+    return { image: `data:${mime};base64,${b64}`, seed: first?.seed };
+  }
+  const buffer = await response.arrayBuffer();
+  const blob = type.startsWith('image/') ? new Blob([buffer], { type }) : await extractFirstFileFromZip(buffer);
+  return { image: await blobToDataUrl(blob) };
+};
+
+const postNai = async (endpoint: string, token: string, body: unknown, signal?: AbortSignal): Promise<Response> => {
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (err: any) {
+    if (signal?.aborted) throw new Error('GenerationCancelled');
+    throw new Error(`無法連線到 NovelAI（${err?.message || '網路錯誤'}）。可能是網路問題，或 NovelAI 不再允許從網頁直接呼叫。`);
+  }
+  if (!response.ok) throw new Error(await friendlyNaiError(response));
+  return response;
+};
+
 export const generateNovelAIImage = async (req: NaiGenerateRequest): Promise<NaiGenerateResult> => {
   if (!req.token) throw new Error('尚未設定 NovelAI token。');
   const caps = modelCaps(req.model);
@@ -475,34 +525,26 @@ export const generateNovelAIImage = async (req: NaiGenerateRequest): Promise<Nai
 
   const body = { input: prompt, model, action: req.img2img ? 'img2img' : 'generate', parameters };
 
-  let response: Response;
-  try {
-    response = await fetch(ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: `Bearer ${req.token}`,
-      },
-      body: JSON.stringify(body),
-      signal: req.signal,
-    });
-  } catch (err: any) {
-    if (req.signal?.aborted) throw new Error('GenerationCancelled');
-    throw new Error(`無法連線到 NovelAI（${err?.message || '網路錯誤'}）。可能是網路問題，或 NovelAI 不再允許從網頁直接呼叫。`);
-  }
-  if (!response.ok) throw new Error(await friendlyNaiError(response));
+  const result = await readNaiImage(await postNai(ENDPOINT, req.token, body, req.signal));
+  return { image: result.image, seed: result.seed ?? seed, prompt, negative, model };
+};
 
-  const type = response.headers.get('content-type') || '';
-  if (type.includes('application/json')) {
-    const json = await response.json();
-    const first = json?.images?.[0];
-    const b64 = typeof first === 'string' ? first : first?.image;
-    if (!b64) throw new Error('NovelAI 沒有回傳圖片。');
-    const mime = b64.startsWith('UklGR') ? 'image/webp' : 'image/png';
-    return { image: `data:${mime};base64,${b64}`, seed: first?.seed ?? seed, prompt, negative, model };
-  }
-  const buffer = await response.arrayBuffer();
-  const blob = type.startsWith('image/') ? new Blob([buffer], { type }) : await extractFirstFileFromZip(buffer);
-  return { image: await blobToDataUrl(blob), seed, prompt, negative, model };
+/** 已是 PNG 就原樣送；其他格式（Gemini 可能回 JPEG）先轉成 PNG，與官方網頁一致 */
+const toPngBase64 = async (dataUrl: string): Promise<string> => {
+  if (dataUrl.startsWith('data:image/png;')) return dataUrl.split(',')[1];
+  const img = new Image();
+  img.src = dataUrl;
+  await img.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  canvas.getContext('2d')!.drawImage(img, 0, 0);
+  return canvas.toDataURL('image/png').split(',')[1];
+};
+
+/** NovelAI 官方 Upscale：放大 2×，不重畫內容 */
+export const upscaleNovelAIImage = async (req: { token: string; image: string; signal?: AbortSignal }): Promise<string> => {
+  if (!req.token) throw new Error('放大需要 NovelAI token，請先到 NovelAI 分頁填入 Persistent API Token。');
+  const body = { image: await toPngBase64(req.image), model: UPSCALE_MODEL, declared_blur_sigma: 0 };
+  return (await readNaiImage(await postNai(UPSCALE_ENDPOINT, req.token, body, req.signal))).image;
 };

@@ -5,6 +5,7 @@
 
 export interface NaiUsageCounts {
   images: number;
+  upscales: number;     // 官方 Upscale 的次數（不算在生圖張數內）
   freeImages: number;   // 生圖部分符合 Opus 免費條件的張數
   anlas: number;        // 預估實際扣的 Anlas（依生圖當下選的方案）
   noOpusAnlas: number;  // 同樣的圖若沒有 Opus，預估要扣的 Anlas
@@ -26,10 +27,11 @@ export const DEFAULT_PERIOD_START = '2026-11-30';
 export const PERIOD_DAYS = 30; // NovelAI 付款後 30 天續約
 const DAY_MS = 86_400_000;
 
-const emptyCounts = (): NaiUsageCounts => ({ images: 0, freeImages: 0, anlas: 0, noOpusAnlas: 0 });
+const emptyCounts = (): NaiUsageCounts => ({ images: 0, upscales: 0, freeImages: 0, anlas: 0, noOpusAnlas: 0 });
 
 const addCounts = (target: NaiUsageCounts, source: NaiUsageCounts) => {
   target.images += source.images;
+  target.upscales = (target.upscales ?? 0) + (source.upscales ?? 0); // 舊紀錄沒有這個欄位
   target.freeImages += source.freeImages;
   target.anlas += source.anlas;
   target.noOpusAnlas += source.noOpusAnlas;
@@ -52,19 +54,26 @@ const loadDays = (): UsageDays => {
   }
 };
 
-export const recordNaiUsage = (record: NaiUsageRecord, date = localDateKey()) => {
+const addToDay = (model: string, add: NaiUsageCounts, date: string) => {
   const days = loadDays();
   const day = (days[date] ??= {});
-  const counts = (day[record.model] ??= emptyCounts());
-  addCounts(counts, {
-    images: 1, freeImages: record.free ? 1 : 0, anlas: record.anlas, noOpusAnlas: record.noOpusAnlas,
-  });
+  const counts = (day[model] ??= emptyCounts());
+  addCounts(counts, add);
   try {
     localStorage.setItem(DAYS_STORAGE, JSON.stringify(days));
   } catch {
     /* 無痕模式或空間不足時不影響生圖 */
   }
 };
+
+export const recordNaiUsage = (record: NaiUsageRecord, date = localDateKey()) =>
+  addToDay(record.model, {
+    images: 1, upscales: 0, freeImages: record.free ? 1 : 0, anlas: record.anlas, noOpusAnlas: record.noOpusAnlas,
+  }, date);
+
+/** Upscale 沒有 Opus 免費額度，所以有沒有 Opus 都是同樣的 Anlas */
+export const recordNaiUpscale = (anlas: number, date = localDateKey()) =>
+  addToDay('Upscale 2×', { ...emptyCounts(), upscales: 1, anlas, noOpusAnlas: anlas }, date);
 
 export const clearNaiUsage = () => {
   try {

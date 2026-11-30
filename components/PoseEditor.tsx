@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   PersonStanding, X, Download, Square, Sparkles, AlertCircle, FlaskConical, Info, Palette, ScanSearch, Brush, Plus,
-  ImageIcon, PackageOpen, Expand, FolderCheck, FolderPlus, FolderOpen, Check, RefreshCw,
+  ImageIcon, PackageOpen, Expand, ImageUpscale, FolderCheck, FolderPlus, FolderOpen, Check, RefreshCw,
 } from 'lucide-react';
 import PoseWearLibrary from './PoseWearLibrary';
 import ImageSlot from './ImageSlot';
 import type { NaiImportRequest } from '../types';
 import NovelAIStudio from './NovelAIStudio';
 import ImageViewer from './ImageViewer';
+import { UPSCALE_FACTOR, estimateUpscaleAnlas, getNovelAIToken, upscaleNovelAIImage } from '../services/novelaiService';
+import { recordNaiUpscale } from '../services/naiUsage';
 import { zipSync, strToU8 } from 'fflate';
 import {
   checkLocalSaveAvailable, isDirectoryPickerSupported, loadRememberedDirectory, openLocalDownloadsFolder,
@@ -37,7 +39,7 @@ type DirStatus = 'none' | 'needs-permission' | 'ready';
 
 interface ResultEntry extends PoseEditResult {
   id: number;
-  kind: 'pose' | 'restyle' | 'nai';
+  kind: 'pose' | 'restyle' | 'nai' | 'upscale';
   seed?: number;
   saveStatus?: SaveStatus;
   savedFile?: string;
@@ -344,6 +346,25 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
       });
       if (!signal.aborted) pushResult(res, 'restyle');
     });
+  };
+
+  // NovelAI 官方 Upscale：費用依輸入尺寸，圖載入後才知道
+  const [imageSizes, setImageSizes] = useState<Record<number, { width: number; height: number }>>({});
+  const activeSize = active ? imageSizes[active.id] : undefined;
+  const upscaleCost = activeSize ? estimateUpscaleAnlas(activeSize.width, activeSize.height) : null;
+
+  const handleUpscale = () => {
+    if (!active?.image || !activeSize || upscaleCost == null) return;
+    const { image, usedModel, text, seed } = active;
+    return run('upscale', async signal => {
+      const upscaled = await upscaleNovelAIImage({ token: getNovelAIToken(), image, signal });
+      recordNaiUpscale(upscaleCost); // 已扣 Anlas，即使這時按了停止也要記
+      if (signal.aborted) return;
+      const note = `Upscale ${UPSCALE_FACTOR}×（原圖 ${activeSize.width}×${activeSize.height}）`;
+      pushResult({
+        image: upscaled, usedModel: `${usedModel} · Upscale ${UPSCALE_FACTOR}×`, text: [text, note].filter(Boolean).join('\n'),
+      }, 'upscale', seed);
+    }, false);
   };
 
   const download = (entry: ResultEntry) => {
@@ -676,11 +697,11 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
               </div>
             </div>
           )}
-          {(busy === 'generate' || busy === 'restyle') && (
+          {(busy === 'generate' || busy === 'restyle' || busy === 'upscale') && (
             <div className="flex items-center gap-3">
               <div className="skeleton h-20 w-20 shrink-0" />
               <p role="status" className="text-xs text-slate-400">
-                {busy === 'restyle' ? '正在對照角色圖校正畫風…' : engine === 'novelai' ? '生成中，NovelAI 通常需要 5–20 秒…' : '生成中，圖片模型通常需要 10–40 秒…'}
+                {busy === 'upscale' ? '正在用 NovelAI Upscale 放大…' : busy === 'restyle' ? '正在對照角色圖校正畫風…' : engine === 'novelai' ? '生成中，NovelAI 通常需要 5–20 秒…' : '生成中，圖片模型通常需要 10–40 秒…'}
               </p>
             </div>
           )}
@@ -709,7 +730,12 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                   <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_96px]">
                     <button type="button" onClick={() => openViewer(active)} title="點擊放大檢視"
                       className="group relative block w-full cursor-zoom-in overflow-hidden rounded-xl">
-                      <img src={active.image} alt="生成的姿勢圖" className="max-h-[70vh] lg:max-h-[calc(100vh-16rem)] w-full rounded-xl bg-slate-950 object-contain" />
+                      <img src={active.image} alt="生成的姿勢圖"
+                        onLoad={e => {
+                          const { naturalWidth: width, naturalHeight: height } = e.currentTarget;
+                          setImageSizes(prev => ({ ...prev, [active.id]: { width, height } }));
+                        }}
+                        className="max-h-[70vh] lg:max-h-[calc(100vh-16rem)] w-full rounded-xl bg-slate-950 object-contain" />
                       <span className="absolute right-2 top-2 flex items-center gap-1 rounded-lg bg-black/55 px-2 py-1 text-[11px] text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
                         <Expand size={12} /> 放大
                       </span>
@@ -748,8 +774,16 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                         </span>
                       )}
                     </span>
-                    <span className="flex gap-1.5">
-                      {active.kind !== 'nai' && (
+                    <span className="flex flex-wrap gap-1.5">
+                      {activeSize && (
+                        <button type="button" onClick={handleUpscale} disabled={loading || upscaleCost == null} className="btn-ghost h-8"
+                          title={upscaleCost == null
+                            ? `這張是 ${activeSize.width}×${activeSize.height}，超過 NovelAI Upscale 的輸入上限（1536×2048 的面積）`
+                            : `NovelAI 官方 Upscale：${activeSize.width}×${activeSize.height} → ${activeSize.width * UPSCALE_FACTOR}×${activeSize.height * UPSCALE_FACTOR}，預估 ${upscaleCost} Anlas（Opus 也要扣）`}>
+                          <ImageUpscale size={13} /> {upscaleCost == null ? '尺寸太大，無法再放大' : `放大 ${UPSCALE_FACTOR}×（預估 ${upscaleCost} Anlas）`}
+                        </button>
+                      )}
+                      {active.kind !== 'nai' && active.kind !== 'upscale' && (
                         <button type="button" onClick={handleRestyle} disabled={loading || !characterImage} className="btn-ghost h-8"
                           title="保留這張的姿勢與構圖，再對照角色圖重繪一次畫風（多算一張的費用）">
                           <Brush size={13} /> 風格校正
@@ -776,6 +810,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                     {r.image
                       ? <img src={r.image} alt="" className="h-full w-full object-cover" />
                       : <span className="grid h-full w-full place-items-center bg-amber-500/10 text-amber-300"><AlertCircle size={14} /></span>}
+                    {r.kind === 'upscale' && <ImageUpscale size={10} className="absolute bottom-0.5 right-0.5 text-white drop-shadow" />}
                     {r.kind === 'restyle' && <Brush size={10} className="absolute bottom-0.5 right-0.5 text-white drop-shadow" />}
                   </button>
                 ))}

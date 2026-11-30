@@ -42,10 +42,10 @@ export default function NaiUsageModal({ isOpen, onClose }: Props) {
   };
 
   const cards = [
-    { label: '生圖張數', value: num(usage.total.images), note: `有生圖的天數：${usage.days.length} 天` },
+    { label: '生圖張數', value: num(usage.total.images), note: `有生圖的天數：${usage.days.filter(d => d.images > 0).length} 天${usage.total.upscales ? `，另放大 ${num(usage.total.upscales)} 次` : ''}` },
     { label: 'Opus 免費張數', value: num(usage.total.freeImages), note: '符合免費條件的張數' },
     { label: '預估 Anlas', value: num(usage.total.anlas), note: '依當時選的方案估算' },
-    { label: '沒有 Opus 的話', value: num(usage.total.noOpusAnlas), note: '同樣的圖預估要花的 Anlas' },
+    { label: '沒有 Opus 的話', value: num(usage.total.noOpusAnlas), note: '同樣的圖與放大預估要花的 Anlas' },
   ];
 
   return createPortal(
@@ -86,19 +86,19 @@ export default function NaiUsageModal({ isOpen, onClose }: Props) {
             ))}
           </div>
 
-          {usage.total.images === 0 ? (
-            <p className="py-6 text-center text-xs text-slate-500">這一期還沒有紀錄。每次 NovelAI 生圖成功都會自動記錄。</p>
+          {usage.total.images + usage.total.upscales === 0 ? (
+            <p className="py-6 text-center text-xs text-slate-500">這一期還沒有紀錄。每次 NovelAI 生圖或放大成功都會自動記錄。</p>
           ) : (
             <>
               <div className="overflow-x-auto">
                 <table className="w-full whitespace-nowrap text-xs text-slate-300">
                   <thead className="border-b border-fg/[0.08] text-slate-500">
-                    <tr><th className={TH}>模型</th><th className={TH}>張數</th><th className={TH}>免費</th><th className={TH}>預估 Anlas</th><th className={TH}>沒有 Opus</th></tr>
+                    <tr><th className={TH}>模型</th><th className={TH}>張數</th><th className={TH}>放大</th><th className={TH}>免費</th><th className={TH}>預估 Anlas</th><th className={TH}>沒有 Opus</th></tr>
                   </thead>
                   <tbody>
                     {usage.models.map(row => (
                       <tr key={row.model} className="border-b border-fg/[0.05]">
-                        <td className={TD}>{row.model}</td><td className={TD}>{num(row.images)}</td><td className={TD}>{num(row.freeImages)}</td>
+                        <td className={TD}>{row.model}</td><td className={TD}>{num(row.images)}</td><td className={TD}>{num(row.upscales)}</td><td className={TD}>{num(row.freeImages)}</td>
                         <td className={TD}>{num(row.anlas)}</td><td className={TD}>{num(row.noOpusAnlas)}</td>
                       </tr>
                     ))}
@@ -110,12 +110,12 @@ export default function NaiUsageModal({ isOpen, onClose }: Props) {
                 <div className="mt-2 overflow-x-auto">
                   <table className="w-full whitespace-nowrap text-xs text-slate-300">
                     <thead className="border-b border-fg/[0.08] text-slate-500">
-                      <tr><th className={TH}>日期</th><th className={TH}>張數</th><th className={TH}>免費</th><th className={TH}>預估 Anlas</th><th className={TH}>沒有 Opus</th></tr>
+                      <tr><th className={TH}>日期</th><th className={TH}>張數</th><th className={TH}>放大</th><th className={TH}>免費</th><th className={TH}>預估 Anlas</th><th className={TH}>沒有 Opus</th></tr>
                     </thead>
                     <tbody>
                       {usage.days.map(row => (
                         <tr key={row.date} className="border-b border-fg/[0.05]">
-                          <td className={TD}>{row.date}</td><td className={TD}>{num(row.images)}</td><td className={TD}>{num(row.freeImages)}</td>
+                          <td className={TD}>{row.date}</td><td className={TD}>{num(row.images)}</td><td className={TD}>{num(row.upscales)}</td><td className={TD}>{num(row.freeImages)}</td>
                           <td className={TD}>{num(row.anlas)}</td><td className={TD}>{num(row.noOpusAnlas)}</td>
                         </tr>
                       ))}
@@ -128,7 +128,7 @@ export default function NaiUsageModal({ isOpen, onClose }: Props) {
 
           <div className="flex items-end justify-between gap-3 border-t border-fg/[0.06] pt-3">
             <p className="text-[11px] leading-relaxed text-slate-500">
-              只記錄這個瀏覽器從這個 APP 成功生成的圖，清除網站資料就會消失。每期以 30 天計，Anlas 是估算值；
+              只記錄這個瀏覽器從這個 APP 成功生成或放大的圖，清除網站資料就會消失。每期以 30 天計，Anlas 是估算值；
               V5 超過 Opus 用量上限後會實際扣 Anlas，這裡無法得知，仍算成免費。
             </p>
             <button type="button" className="btn-ghost h-8 shrink-0 hover:border-rose-500/40 hover:text-rose-300"

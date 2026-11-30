@@ -746,7 +746,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
       <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-slate-500">
         <Info size={12} className="mt-0.5 shrink-0" />
         <span>
-          需要 NovelAI 訂閱。沒有做的官方功能：Vibe Transfer（只有 V4.5，需另外編碼並扣 Anlas）、Inpaint（要畫遮罩）、Enhance／放大、一次多張。
+          需要 NovelAI 訂閱。沒有做的官方功能：Vibe Transfer（只有 V4.5，需另外編碼並扣 Anlas）、Inpaint（要畫遮罩）、Enhance、一次多張。
           依服務條款，每次生成都必須由你按下按鈕觸發。
         </span>
       </p>
