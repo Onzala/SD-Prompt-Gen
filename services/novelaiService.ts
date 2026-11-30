@@ -1,4 +1,3 @@
-import { unzipSync } from 'fflate';
 // ==========================================
 // NovelAI 生圖
 // 查證日期 2026-11-28：
@@ -175,18 +174,11 @@ export const isOpusFree = (width: number, height: number, steps: number) => widt
 // 官方沒有公開公式；以下與 NovelAI 網頁版前端的計算一致（2026-11-30 核對）：
 // V5 為 V4.5 的 1.5 倍；V5 Medium 以 23 步計價再除以 1.75，不看實際的 14 步。Precise Reference 每張 +5。
 // ==========================================
-/** 一次最多能生幾張：取自 NovelAI 網頁版，面積越小上限越高 */
-const MAX_SAMPLES: [maxPixels: number, samples: number][] = [[360448, 8], [409600, 6], [3145728, 4]];
-export const maxSamples = (width: number, height: number): number =>
-  MAX_SAMPLES.find(([max]) => width * height <= max)?.[1] ?? 1;
-
 export interface NaiCostEstimate {
-  perImage: number;     // 一張的生圖費用（未套用 Opus 免費）
-  referencesPerImage: number;
   generation: number;   // 生圖本身
   references: number;   // Precise Reference
   total: number;
-  opusFree: boolean;    // 生圖部分符合 Opus 免費條件（一次多張時只有 1 張免費）
+  opusFree: boolean;    // 生圖部分符合 Opus 免費條件
 }
 
 export const estimateAnlas = (opts: {
@@ -197,21 +189,19 @@ export const estimateAnlas = (opts: {
   steps: number;
   img2imgStrength?: number; // 有底圖時才傳
   referenceCount: number;
-  samples: number;          // 一次生幾張
   opus: boolean;
 }): NaiCostEstimate => {
   const pixels = opts.width * opts.height;
   const rawCost = (steps: number) => 2.951823174884865e-6 * pixels + 5.753298233447344e-7 * pixels * steps;
   const base = (opts.medium ? rawCost(23) / 1.75 : Math.ceil(rawCost(opts.steps))) * (naiVersion(opts.model) === '5' ? 1.5 : 1);
-  const perImage = opts.img2imgStrength != null
+  let generation = opts.img2imgStrength != null
     ? Math.max(Math.ceil(base * opts.img2imgStrength), 2)
     : Math.max(Math.ceil(base), 2);
-  // Opus 免費：每次請求 1 張、沒有底圖、面積 ≤ 1024×1024、步數 ≤ 28
+  // Opus 免費：一次一張、沒有底圖、面積 ≤ 1024×1024、步數 ≤ 28
   const opusFree = opts.opus && opts.img2imgStrength == null && isOpusFree(opts.width, opts.height, opts.steps);
-  const generation = perImage * (opts.samples - (opusFree ? 1 : 0));
-  const referencesPerImage = opts.referenceCount * 5;
-  const references = referencesPerImage * opts.samples;
-  return { perImage, referencesPerImage, generation, references, total: generation + references, opusFree };
+  if (opusFree) generation = 0;
+  const references = opts.referenceCount * 5;
+  return { generation, references, total: generation + references, opusFree };
 };
 
 // ==========================================
@@ -371,30 +361,33 @@ export interface NaiGenerateRequest {
   varietyPlus: boolean;
   img2img?: { image: string; strength: number; noise: number };
   seed?: number;
-  samples: number;        // 一次生幾張
   signal?: AbortSignal;
 }
 
 export interface NaiGenerateResult {
-  images: { image: string; seed: number }[]; // image 是 data URL
+  image: string;    // data URL
+  seed: number;
   prompt: string;   // 實際送出的 prompt（含品質標籤）
   negative: string; // 實際送出的負面（含負面預設）
   model: string;    // 實際使用的模型 ID（Medium effort 會換成 -medium）
 }
 
 // zip 備援：官方預設回 zip，裡面只有一張圖
-const extractImagesFromZip = (buffer: ArrayBuffer): Blob[] => {
-  let files: Record<string, Uint8Array>;
-  try {
-    files = unzipSync(new Uint8Array(buffer));
-  } catch {
-    throw new Error('NovelAI 回傳的不是圖片或 zip。');
+const extractFirstFileFromZip = async (buffer: ArrayBuffer): Promise<Blob> => {
+  const view = new DataView(buffer);
+  if (view.getUint32(0, true) !== 0x04034b50) throw new Error('NovelAI 回傳的不是圖片或 zip。');
+  const method = view.getUint16(8, true);
+  const compressedSize = view.getUint32(18, true);
+  const nameLength = view.getUint16(26, true);
+  const extraLength = view.getUint16(28, true);
+  const start = 30 + nameLength + extraLength;
+  const data = new Uint8Array(buffer, start, compressedSize || buffer.byteLength - start);
+  if (method === 0) return new Blob([data], { type: 'image/png' });
+  if (method === 8) {
+    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return new Blob([await new Response(stream).arrayBuffer()], { type: 'image/png' });
   }
-  const images = Object.keys(files).filter(name => /\.(png|webp)$/i.test(name))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-    .map(name => new Blob([files[name] as Uint8Array<ArrayBuffer>], { type: /webp$/i.test(name) ? 'image/webp' : 'image/png' }));
-  if (!images.length) throw new Error('NovelAI 沒有回傳圖片。');
-  return images;
+  throw new Error('無法解開 NovelAI 回傳的壓縮檔。');
 };
 
 const blobToDataUrl = (blob: Blob) =>
@@ -421,24 +414,19 @@ const friendlyNaiError = async (response: Response) => {
 };
 
 /** 回應可能是 JSON（base64）、圖片或 zip */
-const readNaiImages = async (response: Response): Promise<{ image: string; seed?: number }[]> => {
+const readNaiImage = async (response: Response): Promise<{ image: string; seed?: number }> => {
   const type = response.headers.get('content-type') || '';
   if (type.includes('application/json')) {
     const json = await response.json();
-    const images = ((json?.images ?? []) as any[]).flatMap(item => {
-      const b64: string | undefined = typeof item === 'string' ? item : item?.image;
-      if (!b64) return [];
-      return [{
-        image: `data:${b64.startsWith('UklGR') ? 'image/webp' : 'image/png'};base64,${b64}`,
-        seed: item?.seed as number | undefined, index: item?.index as number | undefined,
-      }];
-    });
-    if (!images.length) throw new Error('NovelAI 沒有回傳圖片。');
-    return images.sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).map(({ image, seed }) => ({ image, seed }));
+    const first = json?.images?.[0];
+    const b64 = typeof first === 'string' ? first : first?.image;
+    if (!b64) throw new Error('NovelAI 沒有回傳圖片。');
+    const mime = b64.startsWith('UklGR') ? 'image/webp' : 'image/png';
+    return { image: `data:${mime};base64,${b64}`, seed: first?.seed };
   }
   const buffer = await response.arrayBuffer();
-  const blobs = type.startsWith('image/') ? [new Blob([buffer], { type })] : extractImagesFromZip(buffer);
-  return Promise.all(blobs.map(async blob => ({ image: await blobToDataUrl(blob) })));
+  const blob = type.startsWith('image/') ? new Blob([buffer], { type }) : await extractFirstFileFromZip(buffer);
+  return { image: await blobToDataUrl(blob) };
 };
 
 const postNai = async (endpoint: string, token: string, body: unknown, signal?: AbortSignal): Promise<Response> => {
@@ -491,7 +479,7 @@ export const generateNovelAIImage = async (req: NaiGenerateRequest): Promise<Nai
     sampler,
     steps,
     seed,
-    n_samples: req.samples,
+    n_samples: 1,
     sm: false,
     sm_dyn: false,
     dynamic_thresholding: false,
@@ -540,8 +528,8 @@ export const generateNovelAIImage = async (req: NaiGenerateRequest): Promise<Nai
 
   const body = { input: prompt, model, action: req.img2img ? 'img2img' : 'generate', parameters };
 
-  const results = await readNaiImages(await postNai(ENDPOINT, req.token, body, req.signal));
-  return { images: results.map((r, i) => ({ image: r.image, seed: r.seed ?? seed + i })), prompt, negative, model };
+  const result = await readNaiImage(await postNai(ENDPOINT, req.token, body, req.signal));
+  return { image: result.image, seed: result.seed ?? seed, prompt, negative, model };
 };
 
 /** 已是 PNG 就原樣送；其他格式（Gemini 可能回 JPEG）先轉成 PNG，與官方網頁一致 */
@@ -561,5 +549,5 @@ const toPngBase64 = async (dataUrl: string): Promise<string> => {
 export const upscaleNovelAIImage = async (req: { token: string; image: string; signal?: AbortSignal }): Promise<string> => {
   if (!req.token) throw new Error('放大需要 NovelAI token，請先到 NovelAI 分頁填入 Persistent API Token。');
   const body = { image: await toPngBase64(req.image), model: UPSCALE_MODEL, declared_blur_sigma: 0 };
-  return (await readNaiImages(await postNai(UPSCALE_ENDPOINT, req.token, body, req.signal)))[0].image;
+  return (await readNaiImage(await postNai(UPSCALE_ENDPOINT, req.token, body, req.signal))).image;
 };

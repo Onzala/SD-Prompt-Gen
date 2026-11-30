@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   PersonStanding, X, Download, Square, Sparkles, AlertCircle, FlaskConical, Info, Palette, ScanSearch, Brush, Plus,
-  ImageIcon, PackageOpen, Expand, ImageUpscale, FolderCheck, FolderPlus, FolderOpen, Check, RefreshCw,
+  ImageIcon, PackageOpen, Expand, ImageUpscale, Loader2, FolderCheck, FolderPlus, FolderOpen, Check, RefreshCw,
 } from 'lucide-react';
 import PoseWearLibrary from './PoseWearLibrary';
 import ImageSlot from './ImageSlot';
@@ -9,6 +9,7 @@ import type { NaiImportRequest } from '../types';
 import NovelAIStudio from './NovelAIStudio';
 import ImageViewer from './ImageViewer';
 import { UPSCALE_FACTOR, estimateUpscaleAnlas, getNovelAIToken, upscaleNovelAIImage } from '../services/novelaiService';
+import { useNaiQueue } from '../hooks/useNaiQueue';
 import { recordNaiUpscale } from '../services/naiUsage';
 import { zipSync, strToU8 } from 'fflate';
 import {
@@ -41,12 +42,13 @@ interface ResultEntry extends PoseEditResult {
   id: number;
   kind: 'pose' | 'restyle' | 'nai' | 'upscale';
   seed?: number;
-  batchNo?: number; // 一次多張時的第幾張，讓檔名不重複
   saveStatus?: SaveStatus;
   savedFile?: string;
   savedTarget?: string;
   saveError?: string;
 }
+
+const kindIsBackground = (kind: ResultEntry['kind']) => kind === 'nai' || kind === 'upscale';
 
 // 畫風參考圖：最多 3 張小縮圖
 function StyleRefs({ images, onChange, disabled }: { images: string[]; onChange: (images: string[]) => void; disabled: boolean }) {
@@ -201,6 +203,13 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const price = IMAGE_MODELS.find(m => m.id === model)?.price[imageSize];
   const active = results.find(r => r.id === activeId) ?? results[0];
 
+  const naiQueue = useNaiQueue(msg => setWarning(prev => (prev?.split('\n').includes(msg) ? prev : prev ? `${prev}\n${msg}` : msg)));
+  const enqueueNai: typeof naiQueue.enqueue = (label, task, sourceId) => {
+    setError(null);
+    setWarning(null);
+    naiQueue.enqueue(label, task, sourceId);
+  };
+
   // 共用：建立 AbortController、處理錯誤與狀態
   const run = async (kind: string, task: (signal: AbortSignal, warn: (msg: string) => void) => Promise<void>, needGemini = true) => {
     if (needGemini && !hasApiKey) return onNeedApiKey();
@@ -222,7 +231,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const stop = () => abortRef.current?.abort();
 
   const fileBase = (entry: ResultEntry) =>
-    `pose-${entry.kind}-${new Date(entry.id).toISOString().replace(/[:.]/g, '-').slice(0, 19)}${entry.batchNo ? `-${entry.batchNo}` : ''}`;
+    `pose-${entry.kind}-${new Date(entry.id).toISOString().replace(/[:.]/g, '-').slice(0, 19)}`;
   const imageExt = (dataUrl: string) => dataUrl.match(/^data:image\/(\w+)/)?.[1]?.replace('jpeg', 'jpg') ?? 'png';
   const entryInfoText = (entry: ResultEntry) =>
     [entry.usedModel, entry.seed != null ? `seed: ${entry.seed}` : '', entry.text ?? ''].filter(Boolean).join('\n');
@@ -280,23 +289,25 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     }
   };
 
-  const lastIdRef = useRef(0);
-  const pushResult = (res: PoseEditResult, kind: ResultEntry['kind'], seed?: number, batchNo?: number) => {
-    lastIdRef.current = Math.max(Date.now(), lastIdRef.current + 1); // 同一毫秒放入多張時也不重複
+  const pushResult = (res: PoseEditResult, kind: ResultEntry['kind'], seed?: number) => {
     const canDirAutoSave = !!dirHandleRef.current && dirStatusRef.current === 'ready';
     const canAutoSave = !!res.image && (localSaveAvailable !== false || canDirAutoSave);
     const entry: ResultEntry = {
       ...res,
-      id: lastIdRef.current,
+      id: Date.now(),
       kind,
       seed,
-      batchNo,
       saveStatus: res.image ? (canAutoSave ? 'saving' : 'unavailable') : undefined,
     };
+    // 正在看舊圖時不要被背景完成的新圖切走
+    const viewingOlder = kindIsBackground(kind) && active && results[0] && active.id !== results[0].id;
     setResults(prev => [entry, ...prev]);
-    setActiveId(entry.id);
+    setActiveId(viewingOlder ? active.id : entry.id);
     if (canAutoSave) void autoSaveEntry(entry);
   };
+  // 背景工作完成時，畫面可能已重新 render 多次，要用最新的 pushResult
+  const pushResultRef = useRef(pushResult);
+  pushResultRef.current = pushResult;
 
   const resolvePose = async (signal: AbortSignal): Promise<PoseSource> => {
     if (mode === 'library') {
@@ -357,18 +368,20 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const activeSize = active ? imageSizes[active.id] : undefined;
   const upscaleCost = activeSize ? estimateUpscaleAnlas(activeSize.width, activeSize.height) : null;
 
+  const upscalePending = !!active && naiQueue.jobs.some(j => j.sourceId === active.id && j.status !== 'failed');
   const handleUpscale = () => {
     if (!active?.image || !activeSize || upscaleCost == null) return;
     const { image, usedModel, text, seed } = active;
-    return run('upscale', async signal => {
+    if (!getNovelAIToken()) return setError('放大需要 NovelAI token，請先到 NovelAI 分頁填入 Persistent API Token。');
+    enqueueNai(`放大 ${UPSCALE_FACTOR}× · ${usedModel}`, async signal => {
       const upscaled = await upscaleNovelAIImage({ token: getNovelAIToken(), image, signal });
       recordNaiUpscale(upscaleCost); // 已扣 Anlas，即使這時按了停止也要記
       if (signal.aborted) return;
       const note = `Upscale ${UPSCALE_FACTOR}×（原圖 ${activeSize.width}×${activeSize.height}）`;
-      pushResult({
+      pushResultRef.current({
         image: upscaled, usedModel: `${usedModel} · Upscale ${UPSCALE_FACTOR}×`, text: [text, note].filter(Boolean).join('\n'),
       }, 'upscale', seed);
-    }, false);
+    }, active.id);
   };
 
   const download = (entry: ResultEntry) => {
@@ -409,12 +422,13 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   };
   const imageCount = results.filter(r => r.image).length;
   // 全螢幕看圖
-  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  // 記結果 id 而不是索引：背景完成的新圖會插到最前面
+  const [viewerId, setViewerId] = useState<number | null>(null);
   const viewable = results.filter(r => r.image);
   const openViewer = (entry: ResultEntry) => {
-    const i = viewable.findIndex(r => r.id === entry.id);
-    if (i >= 0) setViewerIndex(i);
+    if (entry.image) setViewerId(entry.id);
   };
+  const viewerIndex = viewable.findIndex(r => r.id === viewerId);
 
   const tabs: { id: PoseMode; label: string }[] = [
     { id: 'library', label: '素材庫' },
@@ -462,7 +476,10 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
             busy={busy}
             run={run}
             stop={stop}
-            onResult={(res, seed, batchNo) => pushResult(res, 'nai', seed, batchNo)}
+            enqueue={enqueueNai}
+            pendingJobs={naiQueue.pending}
+            queueFull={naiQueue.isFull}
+            onResult={(res, seed) => pushResultRef.current(res, 'nai', seed)}
             importRequest={naiImport}
           />
         ) : (<>
@@ -693,7 +710,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
         </div>
       </div>
         <div className="space-y-3 px-4 pb-4" aria-live="polite">
-          {!loading && !error && !warning && results.length === 0 && (
+          {!loading && !error && !warning && naiQueue.jobs.length === 0 && results.length === 0 && (
             <div className="grid min-h-[320px] place-items-center rounded-xl border border-dashed border-fg/[0.08] text-center">
               <div className="space-y-2 px-6 text-slate-500">
                 <ImageIcon size={28} className="mx-auto opacity-60" />
@@ -701,11 +718,38 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
               </div>
             </div>
           )}
-          {(busy === 'generate' || busy === 'restyle' || busy === 'upscale') && (
+          {naiQueue.jobs.length > 0 && (
+            <ul className="max-h-36 space-y-1.5 overflow-y-auto" aria-label="NovelAI 佇列">
+              {naiQueue.jobs.map(job => (
+                <li key={job.id} className="flex items-center gap-2 rounded-lg border border-fg/[0.06] bg-fg/[0.02] px-2.5 py-1.5 text-[11px]">
+                  {job.status === 'running' ? <Loader2 size={13} className="shrink-0 animate-spin text-violet-300" />
+                    : job.status === 'failed' ? <AlertCircle size={13} className="shrink-0 text-rose-400" />
+                    : <span className="mx-[3.5px] h-1.5 w-1.5 shrink-0 rounded-full bg-slate-500" />}
+                  <span className={`shrink-0 ${job.status === 'failed' ? 'text-rose-300' : 'text-slate-300'}`}>
+                    {{ running: '處理中', waiting: '排隊中', failed: '失敗' }[job.status]}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-slate-400" title={job.label}>{job.label}</span>
+                    {job.error && <span role="alert" className="block text-rose-200">{job.error}</span>}
+                  </span>
+                  {job.status === 'failed' && (
+                    <button type="button" onClick={() => naiQueue.retry(job.id)} disabled={naiQueue.isFull}
+                      className="inline-flex shrink-0 items-center gap-1 text-slate-300 underline hover:text-fg"><RefreshCw size={11} /> 重試</button>
+                  )}
+                  <button type="button" onClick={() => naiQueue.cancel(job.id)} className="icon-btn h-6 w-6 shrink-0 hover:text-rose-300"
+                    aria-label={job.status === 'failed' ? '移除' : '取消'}
+                    title={job.status === 'running' ? '取消（已送出的請求可能仍會扣 Anlas）' : job.status === 'failed' ? '移除' : '取消（尚未送出，不會扣 Anlas）'}>
+                    <X size={12} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {(busy === 'generate' || busy === 'restyle') && (
             <div className="flex items-center gap-3">
               <div className="skeleton h-20 w-20 shrink-0" />
               <p role="status" className="text-xs text-slate-400">
-                {busy === 'upscale' ? '正在用 NovelAI Upscale 放大…' : busy === 'restyle' ? '正在對照角色圖校正畫風…' : engine === 'novelai' ? '生成中，NovelAI 通常需要 5–20 秒…' : '生成中，圖片模型通常需要 10–40 秒…'}
+                {busy === 'restyle' ? '正在對照角色圖校正畫風…' : '生成中，圖片模型通常需要 10–40 秒…'}
               </p>
             </div>
           )}
@@ -780,11 +824,11 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                     </span>
                     <span className="flex flex-wrap gap-1.5">
                       {activeSize && (
-                        <button type="button" onClick={handleUpscale} disabled={loading || upscaleCost == null} className="btn-ghost h-8"
+                        <button type="button" onClick={handleUpscale} disabled={upscalePending || naiQueue.isFull || upscaleCost == null} className="btn-ghost h-8"
                           title={upscaleCost == null
                             ? `這張是 ${activeSize.width}×${activeSize.height}，超過 NovelAI Upscale 的輸入上限（1536×2048 的面積）`
                             : `NovelAI 官方 Upscale：${activeSize.width}×${activeSize.height} → ${activeSize.width * UPSCALE_FACTOR}×${activeSize.height * UPSCALE_FACTOR}，預估 ${upscaleCost} Anlas（Opus 也要扣）`}>
-                          <ImageUpscale size={13} /> {upscaleCost == null ? '尺寸太大，無法再放大' : `放大 ${UPSCALE_FACTOR}×（預估 ${upscaleCost} Anlas）`}
+                          <ImageUpscale size={13} /> {upscalePending ? '放大排隊中…' : upscaleCost == null ? '尺寸太大，無法再放大' : `放大 ${UPSCALE_FACTOR}×（預估 ${upscaleCost} Anlas）`}
                         </button>
                       )}
                       {active.kind !== 'nai' && active.kind !== 'upscale' && (
@@ -823,12 +867,12 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
           )}
         </div>
     </section>
-    {viewerIndex !== null && viewable.length > 0 && (
+    {viewerIndex >= 0 && (
       <ImageViewer
         images={viewable.map(r => r.image!)}
-        index={Math.min(viewerIndex, viewable.length - 1)}
-        onIndexChange={i => { setViewerIndex(i); setActiveId(viewable[i].id); }}
-        onClose={() => setViewerIndex(null)}
+        index={viewerIndex}
+        onIndexChange={i => { setViewerId(viewable[i].id); setActiveId(viewable[i].id); }}
+        onClose={() => setViewerId(null)}
         onDownload={i => download(viewable[i])}
       />
     )}
