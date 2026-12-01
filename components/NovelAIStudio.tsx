@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sparkles, Square, KeyRound, Coins, BarChart3, ExternalLink, Eye, EyeOff, Plus, Trash2, ScanSearch, Users, ImageIcon, Settings2, Info, Dices, Wand2, Shirt,
   PersonStanding, ChevronDown,
@@ -21,6 +21,48 @@ import {
 
 export type RunTask = (signal: AbortSignal, warn: (msg: string) => void) => Promise<void>;
 
+/** 生成表單的內容快照，讓結果可以回填 */
+export interface NaiFormParams {
+  // 提示詞相關
+  prompt: string;
+  negativePrompt: string;
+  characters: NaiCharacter[];
+  useCoords: boolean;
+  furry: boolean;
+  transparent: boolean;
+  qualityPreset: string;
+  ucPreset: string;
+  // 其他參數
+  model: string;
+  effort: 'medium' | 'high';
+  width: number;
+  height: number;
+  steps: number;
+  scale: number;
+  seedText: string;
+  sampler: string;
+  noiseSchedule: string;
+  cfgRescale: number;
+  varietyPlus: boolean;
+  img2img: string | null;
+  img2imgStrength: number;
+  img2imgNoise: number;
+  refImage: string | null;
+  refMode: NaiReferenceMode;
+  preferSameOutfit: boolean;
+  refStrength: number;
+  refFidelity: number;
+  outfitSel: SelectedPoseWearReference[];
+  outfitStrength: number;
+}
+
+/** full = false 只回填提示詞相關欄位 */
+export interface NaiRestoreRequest {
+  params: NaiFormParams;
+  full: boolean;
+  nonce: number;
+}
+
 interface Props {
   hasApiKey: boolean;
   onNeedApiKey: () => void;
@@ -33,8 +75,9 @@ interface Props {
   enqueue: (label: string, task: RunTask) => void;
   pendingJobs: number;
   queueFull: boolean;
-  onResult: (result: { image: string; usedModel: string; text: string }, seed: number) => void;
+  onResult: (result: { image: string; usedModel: string; text: string }, seed: number, params: NaiFormParams) => void;
   importRequest?: NaiImportRequest | null;
+  restoreRequest?: NaiRestoreRequest | null;
 }
 
 type PoseMode = 'library' | 'upload' | 'text';
@@ -43,6 +86,7 @@ const newCharacter = (prompt = 'girl', x = 0.5, y = 0.5, uc = ''): NaiCharacter 
 
 // 避免切換 Gemini／NovelAI 分頁重新掛載時重複處理同一筆導入
 let lastHandledImportNonce = 0;
+let lastHandledRestoreNonce = 0;
 
 // 各區塊的展開／收起狀態，記在瀏覽器
 const COLLAPSE_STORAGE = 'sd_prompt_nai_collapsed';
@@ -149,7 +193,7 @@ const PositionGrid = ({ x, y, onChange, disabled }: { x: number; y: number; onCh
   </div>
 );
 
-export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onShowAdultChange, busy, run, stop, enqueue, pendingJobs, queueFull, onResult, importRequest }: Props) {
+export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onShowAdultChange, busy, run, stop, enqueue, pendingJobs, queueFull, onResult, importRequest, restoreRequest }: Props) {
   const loading = busy !== null;
   // 金鑰
   const [token, setToken] = useState(() => getNovelAIToken());
@@ -254,6 +298,55 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const [negCollapsed, toggleNeg] = useCollapsed('negative');
   const [cfgRescale, setCfgRescale] = useState(0);
   const [varietyPlus, setVarietyPlus] = useState(false);
+
+  // 回填：從結果還原當時的設定，並保留回填前的內容供復原
+  const [undoForm, setUndoForm] = useState<{ params: NaiFormParams; full: boolean } | null>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const formParams = (): NaiFormParams => ({
+    prompt, negativePrompt, characters, useCoords, furry, transparent, qualityPreset, ucPreset, model, effort, width, height, steps, scale,
+    seedText, sampler, noiseSchedule, cfgRescale, varietyPlus, img2img, img2imgStrength, img2imgNoise, refImage, refMode, preferSameOutfit,
+    refStrength, refFidelity, outfitSel, outfitStrength,
+  });
+  const applyForm = (f: NaiFormParams, full: boolean) => {
+    const targetModel = full ? f.model : model;
+    setPrompt(f.prompt);
+    setNegativePrompt(f.negativePrompt);
+    setCharacters(f.characters.slice(0, modelCaps(targetModel).maxCharacters));
+    setUseCoords(f.useCoords);
+    setFurry(f.furry);
+    setTransparent(f.transparent);
+    setQualityPreset(qualityPresets(targetModel).some(q => q.id === f.qualityPreset) ? f.qualityPreset : 'standard');
+    setUcPreset(ucPresets(targetModel).some(u => u.id === f.ucPreset) ? f.ucPreset : 'heavy');
+    if (!full) return;
+    setModel(f.model);
+    setEffort(f.effort);
+    setWidth(f.width);
+    setHeight(f.height);
+    setSteps(f.steps);
+    setScale(f.scale);
+    setSeedText(f.seedText);
+    setSampler(f.sampler);
+    setNoiseSchedule(f.noiseSchedule);
+    setCfgRescale(f.cfgRescale);
+    setVarietyPlus(f.varietyPlus);
+    setImg2img(f.img2img);
+    setImg2imgStrength(f.img2imgStrength);
+    setImg2imgNoise(f.img2imgNoise);
+    setRefImage(f.refImage);
+    setRefMode(f.refMode);
+    setPreferSameOutfit(f.preferSameOutfit);
+    setRefStrength(f.refStrength);
+    setRefFidelity(f.refFidelity);
+    setOutfitSel(f.outfitSel.filter(e => showAdult || !e.reference.adult));
+    setOutfitStrength(f.outfitStrength);
+  };
+  useEffect(() => {
+    if (!restoreRequest || restoreRequest.nonce === lastHandledRestoreNonce) return;
+    lastHandledRestoreNonce = restoreRequest.nonce;
+    setUndoForm({ params: formParams(), full: restoreRequest.full });
+    applyForm(restoreRequest.params, restoreRequest.full);
+    promptRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [restoreRequest?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const caps = modelCaps(model);
   const hasOutfit = outfitSel.length > 0;
@@ -379,6 +472,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
     if (!token) return run('generate', async () => { throw new Error('請先在下方填入 NovelAI Persistent API Token。'); }, false);
     if (fieldsWithCJK && !hasApiKey) return onNeedApiKey();
     const jobModel = `${NAI_MODELS.find(m => m.id === model)?.label ?? model}${medium ? ' Medium' : ''}`;
+    const submitted = formParams();
     // 按下當時的參數都已固定在這個函式裡，之後繼續調整不會影響已送出的這張
     enqueue(`${jobModel} · ${width}×${height} · ${prompt.trim().slice(0, 60)}`, async (signal, warn) => {
       // NovelAI 看不懂中文：含中日韓文字的欄位先轉成標籤，並寫回欄位
@@ -423,7 +517,8 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
         img2img ? `img2img: strength ${img2imgStrength}, noise ${img2imgNoise}` : '',
         `${width}×${height} · ${medium ? '14 steps（Medium）' : `${steps} steps`} · guidance ${scale} · ${sampler}`,
       ].filter(Boolean);
-      onResult({ image: res.image, usedModel: `NovelAI ${label}${medium ? ' Medium' : ''} · seed ${res.seed}`, text: lines.join('\n') }, res.seed);
+      onResult({ image: res.image, usedModel: `NovelAI ${label}${medium ? ' Medium' : ''} · seed ${res.seed}`, text: lines.join('\n') }, res.seed,
+        { ...submitted, prompt: p, negativePrompt: neg, characters: chars, seedText: String(res.seed) });
     });
   };
 
@@ -483,8 +578,18 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
 
       {/* Prompt */}
       <div>
-        <div className="field-label"><span>Prompt（基本：人數、場景、畫風、取景）</span></div>
-        <textarea className="input min-h-[96px] resize-y font-mono text-[11px] leading-relaxed" value={prompt}
+        <div className="field-label">
+          <span>Prompt（基本：人數、場景、畫風、取景）</span>
+          {undoForm && (
+            <span className="flex items-center gap-2 text-emerald-300" role="status">
+              {undoForm.full ? '已回填全部參數' : '已回填提示詞'}
+              <button type="button" className="underline hover:text-fg" disabled={loading}
+                onClick={() => { applyForm(undoForm.params, undoForm.full); setUndoForm(null); }}>復原</button>
+              <button type="button" className="hover:text-fg" onClick={() => setUndoForm(null)} aria-label="關閉回填提示">×</button>
+            </span>
+          )}
+        </div>
+        <textarea ref={promptRef} className="input min-h-[96px] resize-y font-mono text-[11px] leading-relaxed" value={prompt}
           onChange={e => setPrompt(e.target.value)} disabled={loading} aria-label="Prompt"
           placeholder="1boy, 1girl, couple, school, cowboy shot, location, thick lines" />
         <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-400">

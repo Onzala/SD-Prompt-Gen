@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   PersonStanding, X, Download, Square, Sparkles, AlertCircle, FlaskConical, Info, Palette, ScanSearch, Brush, Plus,
-  ImageIcon, PackageOpen, Expand, ImageUpscale, Loader2, FolderCheck, FolderPlus, FolderOpen, Check, RefreshCw,
+  ImageIcon, PackageOpen, Expand, ImageUpscale, Loader2, Undo2, FolderCheck, FolderPlus, FolderOpen, Check, RefreshCw,
 } from 'lucide-react';
 import PoseWearLibrary from './PoseWearLibrary';
 import ImageSlot from './ImageSlot';
 import type { NaiImportRequest } from '../types';
-import NovelAIStudio from './NovelAIStudio';
+import NovelAIStudio, { type NaiFormParams, type NaiRestoreRequest } from './NovelAIStudio';
 import ImageViewer from './ImageViewer';
 import { UPSCALE_FACTOR, estimateUpscaleAnlas, getNovelAIToken, upscaleNovelAIImage } from '../services/novelaiService';
 import { useNaiQueue } from '../hooks/useNaiQueue';
@@ -42,6 +42,7 @@ interface ResultEntry extends PoseEditResult {
   id: number;
   kind: 'pose' | 'restyle' | 'nai' | 'upscale';
   seed?: number;
+  naiParams?: NaiFormParams; // NovelAI 生成當時的設定，供回填
   saveStatus?: SaveStatus;
   savedFile?: string;
   savedTarget?: string;
@@ -289,7 +290,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     }
   };
 
-  const pushResult = (res: PoseEditResult, kind: ResultEntry['kind'], seed?: number) => {
+  const pushResult = (res: PoseEditResult, kind: ResultEntry['kind'], seed?: number, naiParams?: NaiFormParams) => {
     const canDirAutoSave = !!dirHandleRef.current && dirStatusRef.current === 'ready';
     const canAutoSave = !!res.image && (localSaveAvailable !== false || canDirAutoSave);
     const entry: ResultEntry = {
@@ -297,6 +298,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
       id: Date.now(),
       kind,
       seed,
+      naiParams,
       saveStatus: res.image ? (canAutoSave ? 'saving' : 'unavailable') : undefined,
     };
     // 正在看舊圖時不要被背景完成的新圖切走
@@ -368,10 +370,18 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const activeSize = active ? imageSizes[active.id] : undefined;
   const upscaleCost = activeSize ? estimateUpscaleAnlas(activeSize.width, activeSize.height) : null;
 
+  // 把這張圖當時的設定填回 NovelAI 表單
+  const [restoreRequest, setRestoreRequest] = useState<NaiRestoreRequest | null>(null);
+  const handleRestore = (full: boolean) => {
+    if (!active?.naiParams) return;
+    setEngine('novelai');
+    setRestoreRequest({ params: active.naiParams, full, nonce: Date.now() });
+  };
+
   const upscalePending = !!active && naiQueue.jobs.some(j => j.sourceId === active.id && j.status !== 'failed');
   const handleUpscale = () => {
     if (!active?.image || !activeSize || upscaleCost == null) return;
-    const { image, usedModel, text, seed } = active;
+    const { image, usedModel, text, seed, naiParams } = active;
     if (!getNovelAIToken()) return setError('放大需要 NovelAI token，請先到 NovelAI 分頁填入 Persistent API Token。');
     enqueueNai(`放大 ${UPSCALE_FACTOR}× · ${usedModel}`, async signal => {
       const upscaled = await upscaleNovelAIImage({ token: getNovelAIToken(), image, signal });
@@ -380,7 +390,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
       const note = `Upscale ${UPSCALE_FACTOR}×（原圖 ${activeSize.width}×${activeSize.height}）`;
       pushResultRef.current({
         image: upscaled, usedModel: `${usedModel} · Upscale ${UPSCALE_FACTOR}×`, text: [text, note].filter(Boolean).join('\n'),
-      }, 'upscale', seed);
+      }, 'upscale', seed, naiParams);
     }, active.id);
   };
 
@@ -479,7 +489,8 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
             enqueue={enqueueNai}
             pendingJobs={naiQueue.pending}
             queueFull={naiQueue.isFull}
-            onResult={(res, seed) => pushResultRef.current(res, 'nai', seed)}
+            onResult={(res, seed, params) => pushResultRef.current(res, 'nai', seed, params)}
+            restoreRequest={restoreRequest}
             importRequest={naiImport}
           />
         ) : (<>
@@ -823,6 +834,18 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                       )}
                     </span>
                     <span className="flex flex-wrap gap-1.5">
+                      {active.naiParams && (
+                        <>
+                          <button type="button" onClick={() => handleRestore(false)} disabled={loading} className="btn-ghost h-8"
+                            title="把這張的 prompt、負面、角色欄填回左邊，其他設定不變">
+                            <Undo2 size={13} /> 回填提示詞
+                          </button>
+                          <button type="button" onClick={() => handleRestore(true)} disabled={loading} className="btn-ghost h-8"
+                            title="連同模型、尺寸、步數、seed、參考圖等全部填回；seed 相同會畫出同一張，要變化請清空 seed">
+                            <Undo2 size={13} /> 回填全部
+                          </button>
+                        </>
+                      )}
                       {activeSize && (
                         <button type="button" onClick={handleUpscale} disabled={upscalePending || naiQueue.isFull || upscaleCost == null} className="btn-ghost h-8"
                           title={upscaleCost == null
