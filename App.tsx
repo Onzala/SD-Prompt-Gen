@@ -17,12 +17,15 @@ import PoseWearLibrary from './components/PoseWearLibrary';
 import PoseEditor from './components/PoseEditor';
 import ThemePicker from './components/ThemePicker';
 import TemplatePicker from './components/TemplatePicker';
+import StylePicker from './components/StylePicker';
+import { loadSelectedStyles, saveSelectedStyles, type StyleEntry } from './services/styleGallery';
 import {
   BUILTIN_TEMPLATES, loadCustomTemplates, loadSelectedTemplateIds, resolveTemplates, saveCustomTemplates, saveSelectedTemplateIds,
 } from './services/promptTemplates';
 import { preparePoseWearReference, type SelectedPoseWearReference } from './services/posewear';
 import { useTheme } from './hooks/useTheme';
 
+const STYLE_STORAGE = 'sd_prompt_styles_selected';
 const STOPPED_MESSAGE = '已停止生成。';
 
 const App: React.FC = () => {
@@ -37,6 +40,8 @@ const App: React.FC = () => {
   const allTemplates = [...BUILTIN_TEMPLATES, ...customTemplates];
   const activeTemplates = resolveTemplates(templateIds, allTemplates);
   useEffect(() => { saveSelectedTemplateIds(templateIds); }, [templateIds]);
+  const [styles, setStyles] = useState<StyleEntry[]>(() => loadSelectedStyles(STYLE_STORAGE));
+  useEffect(() => { saveSelectedStyles(STYLE_STORAGE, styles); }, [styles]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [poseWearReferences, setPoseWearReferences] = useState<SelectedPoseWearReference[]>([]);
   const [showAdultReferences, setShowAdultReferences] = useState(false);
@@ -143,6 +148,7 @@ const App: React.FC = () => {
         controller.signal,
         references,
         activeTemplates,
+        styles,
       );
       if (controller.signal.aborted) return;
       setGeneratedContent(content);
@@ -163,6 +169,7 @@ const App: React.FC = () => {
         artists: hasArtist ? selectedArtists : undefined,
         poseWearReferences: poseWearReferences.length ? poseWearReferences.map(entry => entry.reference) : undefined,
         templateIds: activeTemplates.length ? activeTemplates.map(t => t.id) : undefined,
+        styles: styles.length ? styles : undefined,
       };
       setHistory(prev => [newItem, ...prev].slice(0, 50));
 
@@ -360,7 +367,7 @@ const App: React.FC = () => {
             </div>
 
             {/* 已套用的條件 */}
-            {(hasArtist || poseWearReferences.length > 0) && (
+            {(hasArtist || poseWearReferences.length > 0 || styles.length > 0) && (
               <div className="flex flex-wrap gap-1.5 px-4 pt-3">
                 {hasArtist && (
                   <span className="chip border-fuchsia-500/30 bg-fuchsia-500/10 text-fuchsia-200">
@@ -372,6 +379,16 @@ const App: React.FC = () => {
                     </button>
                   </span>
                 )}
+                {styles.map(s => (
+                  <span key={s.name} className="chip border-violet-500/30 bg-violet-500/10 text-violet-200">
+                    <img src={s.thumb} alt="" referrerPolicy="no-referrer" className="h-4 w-4 rounded-sm object-cover" />
+                    {s.name}
+                    <button type="button" onClick={() => setStyles(styles.filter(x => x.name !== s.name))} disabled={loading}
+                      className="-mr-0.5 rounded-full p-0.5 hover:bg-fg/10" aria-label={`清除風格 ${s.name}`}>
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
                 {poseWearReferences.length > 0 && (
                   <span className="chip border-sky-500/30 bg-sky-500/10 text-sky-200">
                     <Images size={11} />
@@ -446,6 +463,7 @@ const App: React.FC = () => {
               <span className="text-[11px] text-slate-500">皆為選填</span>
             </div>
             <div className="space-y-4 px-4 pb-4">
+              <StylePicker selected={styles} onChange={setStyles} disabled={loading} />
               <div>
                 <div className="field-label">
                   <span>畫師風格（Danbooru）</span>
@@ -562,6 +580,7 @@ const App: React.FC = () => {
               .filter(reference => showAdultReferences || !reference.adult)
               .map(reference => ({ reference })));
             setTemplateIds(item.templateIds ?? []);
+            setStyles(item.styles ?? []);
             setGeneratedContent(item.generatedContent);
             setIsHistoryOpen(false);
         }}

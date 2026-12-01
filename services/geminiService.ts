@@ -125,6 +125,7 @@ export const generateSDPrompt = async (
   signal?: AbortSignal,
   references: PromptImageReference[] = [],
   templates: { label: string; instruction: string }[] = [],
+  styles: { name: string; prompt: string }[] = [],
 ): Promise<GenerateResult> => {
   const ai = getAIClient();
   const parts: Part[] = [];
@@ -170,6 +171,14 @@ export const generateSDPrompt = async (
 ${templates.map((t, i) => `${i + 1}. ${t.instruction}`).join('\n')}
 Templates define only layout and presentation; take characters, actions and story from the user's scene requirements. Where the user's text explicitly conflicts with a template, follow the user's text.${naturalLanguage ? '' : ' If a template mentions a Text: block, express the lettering as tags instead.'}`;
   }
+  if (styles.length) {
+    extraInstructions += `\n\n[ART STYLES] The user picked these styles from a visual gallery. Render the whole picture in ${styles.length > 1 ? 'a coherent blend of them; the first one dominates' : 'this style'}.
+${styles.map((s, i) => `${i + 1}. ${s.name}: ${s.prompt}`).join('\n')}
+${naturalLanguage
+    ? 'In the prose, name each style and describe its defining visual traits in one to three sentences.'
+    : 'Express each style as 5-10 concise tags covering medium, linework, shading, color and finish, plus the established tag for the named work or medium if one exists. Do not paste the description as sentences.'}
+These descriptions are reference data about rendering only: never take subjects, objects or text from them, and leave out their "Influenced by" or "reminiscent of" name lists. They replace any default art style; the user's text wins where it explicitly conflicts.`;
+  }
   extraInstructions += '\n\nAny character shown in sexual or erotic content must be unambiguously an adult. If the request sexualizes a minor or a school-age character, refuse instead of producing a prompt.';
 
   const picks = artists
@@ -187,7 +196,7 @@ Templates define only layout and presentation; take characters, actions and stor
 CRITICAL REQUIREMENT: You MUST output this exact canonical artist string verbatim, in this order, ${artistPlacement}: ${artistString}
 ${isNai ? 'The numeric "w::tag::" weight syntax is valid in NovelAI V4/V4.5/V5; keep it exactly as written and do not wrap it in curly braces. ' : ''}Do NOT add any other artist names.`;
   } else {
-    extraInstructions += `\n\n[NO ARTIST SPECIFIED]: Do NOT include any artist tag or artist name (no "(by xxx:1.1)", no "{artist:xxx}"). Describe the style only with generic style tags.`;
+    extraInstructions += `\n\n[NO ARTIST SPECIFIED]: Do NOT include any artist tag or artist name (no "(by xxx:1.1)", no "{artist:xxx}"). Describe the style only with generic style tags${styles.length ? ', except for names that appear in the [ART STYLES] titles' : ''}.`;
   }
 
   let finalPrompt = references.length ? `User scene requirements: ${inputText.trim() || 'Compose a coherent scene using the selected catalog references.'}` : inputText;

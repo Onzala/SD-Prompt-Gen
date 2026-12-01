@@ -1,4 +1,5 @@
 import type { PoseWearReference } from './services/posewear';
+import type { StyleEntry } from './services/styleGallery';
 
 export enum GeminiModel {
   FLASH_LITE_LATEST = 'gemini-flash-lite-latest',
@@ -51,6 +52,7 @@ export interface HistoryItem {
   artists?: ArtistPick[];   // 混合畫師
   poseWearReferences?: PoseWearReference[];
   templateIds?: string[];   // 當時套用的模板
+  styles?: StyleEntry[];    // 當時套用的圖庫風格
 }
 
 export interface ModificationSuggestion {

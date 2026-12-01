@@ -6,9 +6,11 @@ import {
 import ImageSlot from './ImageSlot';
 import type { NaiImportRequest } from '../types';
 import PoseWearLibrary from './PoseWearLibrary';
+import StylePicker from './StylePicker';
 import NaiSyntaxGuide from './NaiSyntaxGuide';
 import NaiUsageModal from './NaiUsageModal';
 import { recordNaiUsage } from '../services/naiUsage';
+import { loadSelectedStyles, saveSelectedStyles, stylesToPrompt, type StyleDetail, type StyleEntry } from '../services/styleGallery';
 import { preparePoseWearReference, type SelectedPoseWearReference } from '../services/posewear';
 import {
   decomposeImageForNovelAI, fallbackSplitPromptForNovelAI, hasCJK, poseToDanbooruTags, splitPromptForNovelAI, textToDanbooruTags, type PoseSource,
@@ -32,6 +34,8 @@ export interface NaiFormParams {
   transparent: boolean;
   qualityPreset: string;
   ucPreset: string;
+  styles: StyleEntry[];
+  styleDetail: StyleDetail;
   // 其他參數
   model: string;
   effort: 'medium' | 'high';
@@ -87,6 +91,16 @@ const newCharacter = (prompt = 'girl', x = 0.5, y = 0.5, uc = ''): NaiCharacter 
 // 避免切換 Gemini／NovelAI 分頁重新掛載時重複處理同一筆導入
 let lastHandledImportNonce = 0;
 let lastHandledRestoreNonce = 0;
+
+const STYLE_STORAGE = 'sd_prompt_nai_styles';
+const STYLE_DETAIL_STORAGE = 'sd_prompt_nai_style_detail';
+const loadStyleDetail = (): StyleDetail => {
+  try {
+    return localStorage.getItem(STYLE_DETAIL_STORAGE) === 'short' ? 'short' : 'full';
+  } catch {
+    return 'full';
+  }
+};
 
 // 各區塊的展開／收起狀態，記在瀏覽器
 const COLLAPSE_STORAGE = 'sd_prompt_nai_collapsed';
@@ -213,6 +227,18 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const [qualityPreset, setQualityPreset] = useState('standard');
   const [negativePrompt, setNegativePrompt] = useState('');
   const [ucPreset, setUcPreset] = useState('heavy');
+  // 圖庫風格
+  const [styles, setStyles] = useState<StyleEntry[]>(() => loadSelectedStyles(STYLE_STORAGE));
+  const [styleDetail, setStyleDetail] = useState<StyleDetail>(loadStyleDetail);
+  useEffect(() => {
+    saveSelectedStyles(STYLE_STORAGE, styles);
+    try {
+      localStorage.setItem(STYLE_DETAIL_STORAGE, styleDetail);
+    } catch {
+      /* 無痕模式等情況可能無法寫入 */
+    }
+  }, [styles, styleDetail]);
+  const style = stylesToPrompt(styles, styleDetail);
   // 從「產生 Prompt」頁匯入：自動拆成基本 prompt + 角色欄（即使只有 1 位角色也會建立角色 1，多人自動加上 source#/target#/mutual#）
   useEffect(() => {
     if (!importRequest || importRequest.nonce === lastHandledImportNonce) return;
@@ -303,7 +329,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   const [undoForm, setUndoForm] = useState<{ params: NaiFormParams; full: boolean } | null>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const formParams = (): NaiFormParams => ({
-    prompt, negativePrompt, characters, useCoords, furry, transparent, qualityPreset, ucPreset, model, effort, width, height, steps, scale,
+    prompt, negativePrompt, characters, useCoords, furry, transparent, qualityPreset, ucPreset, styles, styleDetail, model, effort, width, height, steps, scale,
     seedText, sampler, noiseSchedule, cfgRescale, varietyPlus, img2img, img2imgStrength, img2imgNoise, refImage, refMode, preferSameOutfit,
     refStrength, refFidelity, outfitSel, outfitStrength,
   });
@@ -317,6 +343,8 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
     setTransparent(f.transparent);
     setQualityPreset(qualityPresets(targetModel).some(q => q.id === f.qualityPreset) ? f.qualityPreset : 'standard');
     setUcPreset(ucPresets(targetModel).some(u => u.id === f.ucPreset) ? f.ucPreset : 'heavy');
+    setStyles(f.styles);
+    setStyleDetail(f.styleDetail);
     if (!full) return;
     setModel(f.model);
     setEffort(f.effort);
@@ -387,8 +415,8 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   };
 
   const preview = useMemo(() => buildNaiPrompts({
-    model, prompt, negativePrompt, furry, transparent, qualityPreset, ucPreset: medium ? 'heavy' : ucPreset,
-  }), [model, prompt, negativePrompt, furry, transparent, qualityPreset, ucPreset, medium]);
+    model, prompt, negativePrompt, furry, transparent, qualityPreset, ucPreset: medium ? 'heavy' : ucPreset, style,
+  }), [model, prompt, negativePrompt, furry, transparent, qualityPreset, ucPreset, medium, style]);
 
   const updateChar = (i: number, patch: Partial<NaiCharacter>) =>
     setCharacters(list => list.map((c, j) => (j === i ? { ...c, ...patch } : c)));
@@ -498,7 +526,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
       if (caps.effort && effort === 'medium' && references.length) warn('有 Precise Reference 時只能用 High effort，這次以 High 生成。');
       const seed = /^\d+$/.test(seedText.trim()) ? Number(seedText.trim()) : undefined;
       const res = await generateNovelAIImage({
-        token, model, effort: effectiveEffort, furry, prompt: p, negativePrompt: neg, qualityPreset, ucPreset, transparent,
+        token, model, effort: effectiveEffort, furry, prompt: p, negativePrompt: neg, qualityPreset, ucPreset, style, transparent,
         characters: chars, useCoords, references, fidelity: refFidelity, width, height, steps, scale, sampler, noiseSchedule,
         cfgRescale, varietyPlus, img2img: img2img ? { image: img2img, strength: img2imgStrength, noise: img2imgNoise } : undefined,
         seed, signal,
@@ -606,6 +634,18 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
             </select>
           </label>
         </div>
+      </div>
+
+      {/* 圖庫風格 */}
+      <div className="space-y-2">
+        <StylePicker selected={styles} onChange={setStyles} disabled={loading} />
+        {styles.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+            <Segmented label="風格詞長度" value={styleDetail} disabled={loading}
+              options={[{ id: 'full', label: '完整' }, { id: 'short', label: '精簡' }]} onChange={setStyleDetail} />
+            生成時自動接在 Prompt 後面；風格蓋過內容時改用精簡
+          </div>
+        )}
       </div>
 
       <div>

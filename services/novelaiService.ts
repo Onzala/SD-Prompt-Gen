@@ -269,13 +269,13 @@ const appendSuffix = (prompt: string, suffix: string) => {
 // 實際送出的 prompt／負面（介面預覽與生成共用）
 export const buildNaiPrompts = (opts: {
   model: string; prompt: string; negativePrompt: string; furry: boolean; transparent: boolean;
-  qualityPreset: string; ucPreset: string;
+  qualityPreset: string; ucPreset: string; style?: string;
 }) => {
   const caps = modelCaps(opts.model);
   let prompt = opts.prompt.trim();
   if (opts.furry && !/^(fur dataset|background dataset)/.test(prompt)) prompt = `fur dataset, ${prompt}`;
   const quality = qualityPresets(opts.model).find(q => q.id === opts.qualityPreset)?.suffix ?? '';
-  const suffix = [caps.transparency && opts.transparent ? 'transparent background' : '', quality].filter(Boolean).join(', ');
+  const suffix = [opts.style?.trim(), caps.transparency && opts.transparent ? 'transparent background' : '', quality].filter(Boolean).join(', ');
   prompt = appendSuffix(prompt, suffix);
   const ucPrefix = ucPresets(opts.model).find(u => u.id === opts.ucPreset)?.prefix ?? '';
   const negative = [ucPrefix, opts.negativePrompt.trim()].filter(Boolean).join(', ');
@@ -346,6 +346,7 @@ export interface NaiGenerateRequest {
   negativePrompt: string;
   qualityPreset: string;
   ucPreset: string;
+  style?: string; // 圖庫風格詞，接在 prompt 後、品質標籤前
   transparent: boolean;
   characters: NaiCharacter[];
   useCoords: boolean;     // false = 位置交給 AI
@@ -466,7 +467,7 @@ export const generateNovelAIImage = async (req: NaiGenerateRequest): Promise<Nai
   const sampler = medium ? 'k_euler_ancestral' : req.sampler;
   const { prompt, negative } = buildNaiPrompts({
     model: req.model, prompt: req.prompt, negativePrompt: req.negativePrompt, furry: req.furry,
-    transparent: req.transparent, qualityPreset: req.qualityPreset, ucPreset: medium ? 'heavy' : req.ucPreset,
+    transparent: req.transparent, qualityPreset: req.qualityPreset, ucPreset: medium ? 'heavy' : req.ucPreset, style: req.style,
   });
   const characters = req.characters.filter(c => c.enabled && c.prompt.trim());
   const center = (c: NaiCharacter) => (caps.freeformPosition ? { x: c.x, y: c.y } : { x: snapToGrid(c.x), y: snapToGrid(c.y) });
