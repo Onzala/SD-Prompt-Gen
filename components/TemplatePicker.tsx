@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Check, Copy, LayoutTemplate, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, Copy, LayoutTemplate, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import Popover from './Popover';
 import { TEMPLATE_GROUPS, resolveTemplates, toggleTemplate, type PromptTemplate, type TemplateGroupId } from '../services/promptTemplates';
 
@@ -21,11 +21,15 @@ interface Draft {
 export default function TemplatePicker({ templates, selected, onSelectedChange, onCustomChange, disabled }: Props) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [query, setQuery] = useState('');
+  const [groupFilter, setGroupFilter] = useState<TemplateGroupId | 'all'>('all');
+  const keyword = query.trim().toLowerCase();
+  const matches = (t: PromptTemplate) => !keyword || `${t.label} ${t.description}`.toLowerCase().includes(keyword);
   const anchorRef = useRef<HTMLButtonElement>(null);
   const active = resolveTemplates(selected, templates);
   const custom = templates.filter(t => t.custom);
 
-  const close = () => { setOpen(false); setDraft(null); };
+  const close = () => { setOpen(false); setDraft(null); setQuery(''); };
 
   const saveDraft = () => {
     if (!draft || !draft.label.trim() || !draft.instruction.trim()) return;
@@ -65,7 +69,7 @@ export default function TemplatePicker({ templates, selected, onSelectedChange, 
         </span>
       ))}
 
-      <Popover open={open} onClose={close} anchorRef={anchorRef} minWidth={460} maxHeight={520} label="選擇模板">
+      <Popover open={open} onClose={close} anchorRef={anchorRef} minWidth={460} maxHeight={600} label="選擇模板">
         {draft ? (
           <div className="space-y-3 overflow-y-auto p-3">
             <p className="text-xs font-semibold text-slate-100">{draft.id ? '編輯自訂模板' : '新增自訂模板'}</p>
@@ -100,19 +104,41 @@ export default function TemplatePicker({ templates, selected, onSelectedChange, 
               <span className="text-[11px] text-slate-500">模板管版面與呈現，故事寫在畫面需求</span>
               <span className="flex shrink-0 gap-1">
                 {active.length > 0 && <button type="button" className="btn-ghost h-7 px-2 text-[11px]" onClick={() => onSelectedChange([])}>全部清除</button>}
-                <button type="button" className="btn-ghost h-7 px-2 text-[11px]" onClick={() => setDraft({ id: null, group: 'layout', label: '', instruction: '' })}>
+                <button type="button" className="btn-ghost h-7 px-2 text-[11px]" onClick={() => setDraft({ id: null, group: groupFilter === 'all' ? 'layout' : groupFilter, label: '', instruction: '' })}>
                   <Plus size={12} /> 自訂
                 </button>
               </span>
             </div>
-            <div className="space-y-3 overflow-y-auto p-3">
+            <div className="space-y-2 border-b border-fg/[0.06] px-3 py-2">
+              <label className="relative block">
+                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
+                <input className="input py-1.5 pl-8 text-xs" value={query} onChange={e => setQuery(e.target.value)} placeholder="搜尋模板" aria-label="搜尋模板" />
+              </label>
+              <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="模板分類">
+                {[{ id: 'all' as const, label: '全部' }, ...TEMPLATE_GROUPS.filter(g => templates.some(t => t.group === g.id))].map(g => {
+                  const count = g.id === 'all' ? 0 : active.filter(t => t.group === g.id).length;
+                  return (
+                    <button key={g.id} type="button" role="radio" aria-checked={groupFilter === g.id} onClick={() => setGroupFilter(g.id)}
+                      className={`rounded-md border px-1.5 py-0.5 text-[11px] ${groupFilter === g.id
+                        ? 'border-violet-500/50 bg-violet-500/20 text-violet-200' : 'border-fg/[0.08] text-slate-400 hover:text-fg'}`}>
+                      {g.label}{count > 0 && <span className="ml-1 text-violet-300">{count}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="min-h-[160px] space-y-3 overflow-y-auto p-3">
+              {!templates.some(t => (groupFilter === 'all' || t.group === groupFilter) && matches(t)) && (
+                <p className="py-6 text-center text-xs text-slate-500">沒有符合的模板</p>
+              )}
               {TEMPLATE_GROUPS.map(group => {
-                const items = templates.filter(t => t.group === group.id);
+                if (groupFilter !== 'all' && groupFilter !== group.id) return null;
+                const items = templates.filter(t => t.group === group.id && matches(t));
                 if (!items.length) return null;
                 return (
                   <div key={group.id} role="group" aria-label={group.label}>
                     <div className="mb-1 text-[11px] font-medium text-slate-400">
-                      {group.label}<span className="ml-1.5 font-normal text-slate-500">{group.multi ? '可複選' : '擇一'}</span>
+                      {group.label}<span className="ml-1.5 font-normal text-slate-500">{group.multi ? '可複選' : group.slot ? '擇一（與其他版面類互斥）' : '擇一'}</span>
                     </div>
                     <div className="grid gap-1 sm:grid-cols-2">
                       {items.map(t => {
