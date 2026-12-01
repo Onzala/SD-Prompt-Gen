@@ -50,6 +50,7 @@ export interface HistoryItem {
   artist?: string;          // 舊版單一畫師紀錄
   artists?: ArtistPick[];   // 混合畫師
   poseWearReferences?: PoseWearReference[];
+  templateIds?: string[];   // 當時套用的模板
 }
 
 export interface ModificationSuggestion {

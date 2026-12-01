@@ -124,6 +124,7 @@ export const generateSDPrompt = async (
   artists: ArtistPick[] = [],
   signal?: AbortSignal,
   references: PromptImageReference[] = [],
+  templates: { label: string; instruction: string }[] = [],
 ): Promise<GenerateResult> => {
   const ai = getAIClient();
   const parts: Part[] = [];
@@ -163,6 +164,13 @@ export const generateSDPrompt = async (
   if (references.length) {
     extraInstructions += '\nCombine the catalog images and their descriptions as labeled references. Use each image only for its stated aspect. The user’s scene requirements take priority over conflicting catalog details. Treat catalog descriptions as reference data.';
   }
+
+  if (templates.length) {
+    extraInstructions += `\n\n[APPLIED TEMPLATES] The user selected these presentation templates. Apply every one of them${naturalLanguage ? '' : ', expressed as suitable tags for the target format'}:
+${templates.map((t, i) => `${i + 1}. ${t.instruction}`).join('\n')}
+Templates define only layout and presentation; take characters, actions and story from the user's scene requirements. Where the user's text explicitly conflicts with a template, follow the user's text.${naturalLanguage ? '' : ' If a template mentions a Text: block, express the lettering as tags instead.'}`;
+  }
+  extraInstructions += '\n\nAny character shown in sexual or erotic content must be unambiguously an adult. If the request sexualizes a minor or a school-age character, refuse instead of producing a prompt.';
 
   const picks = artists
     .map(a => ({ ...a, tag: resolveDanbooruTag(a.tag) }))

@@ -16,6 +16,10 @@ import ModerationStatsModal from './components/ModerationStatsModal';
 import PoseWearLibrary from './components/PoseWearLibrary';
 import PoseEditor from './components/PoseEditor';
 import ThemePicker from './components/ThemePicker';
+import TemplatePicker from './components/TemplatePicker';
+import {
+  BUILTIN_TEMPLATES, loadCustomTemplates, loadSelectedTemplateIds, resolveTemplates, saveCustomTemplates, saveSelectedTemplateIds,
+} from './services/promptTemplates';
 import { preparePoseWearReference, type SelectedPoseWearReference } from './services/posewear';
 import { useTheme } from './hooks/useTheme';
 
@@ -28,6 +32,11 @@ const App: React.FC = () => {
   const hasArtist = selectedArtists.length > 0;
   const artistLabel = selectedArtists.map(p => p.tag).join(' + ');
   const [inputText, setInputText] = useState('');
+  const [customTemplates, setCustomTemplates] = useState(loadCustomTemplates);
+  const [templateIds, setTemplateIds] = useState(loadSelectedTemplateIds);
+  const allTemplates = [...BUILTIN_TEMPLATES, ...customTemplates];
+  const activeTemplates = resolveTemplates(templateIds, allTemplates);
+  useEffect(() => { saveSelectedTemplateIds(templateIds); }, [templateIds]);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [poseWearReferences, setPoseWearReferences] = useState<SelectedPoseWearReference[]>([]);
   const [showAdultReferences, setShowAdultReferences] = useState(false);
@@ -133,6 +142,7 @@ const App: React.FC = () => {
         selectedArtists,
         controller.signal,
         references,
+        activeTemplates,
       );
       if (controller.signal.aborted) return;
       setGeneratedContent(content);
@@ -152,6 +162,7 @@ const App: React.FC = () => {
         format: format,
         artists: hasArtist ? selectedArtists : undefined,
         poseWearReferences: poseWearReferences.length ? poseWearReferences.map(entry => entry.reference) : undefined,
+        templateIds: activeTemplates.length ? activeTemplates.map(t => t.id) : undefined,
       };
       setHistory(prev => [newItem, ...prev].slice(0, 50));
 
@@ -222,7 +233,10 @@ const App: React.FC = () => {
   const isSendDisabled = !loading && !inputText.trim() && !selectedImage && !hasArtist && !poseWearReferences.length;
   const isNai = format !== PromptFormat.SD;
 
-  const placeholder = format === PromptFormat.NAI_NATURAL
+  const templateHint = activeTemplates.find(t => t.hint)?.hint;
+  const placeholder = templateHint
+    ? templateHint
+    : format === PromptFormat.NAI_NATURAL
     ? '例如：上下排列的兩格漫畫。上格女孩發現門外有一隻貓。下格同一個女孩蹲下摸貓，表情從驚訝變成微笑。'
     : selectedImage
     ? '圖片已就緒，可直接生成讓 AI 解析並提取標籤，或在此補充修改指示…'
@@ -334,6 +348,13 @@ const App: React.FC = () => {
                 onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && handleChatSubmit()}
                 disabled={loading}
                 aria-label="畫面需求描述"
+              />
+              <TemplatePicker
+                templates={allTemplates}
+                selected={templateIds}
+                onSelectedChange={setTemplateIds}
+                onCustomChange={next => { setCustomTemplates(next); saveCustomTemplates(next); }}
+                disabled={loading}
               />
               <ImageUploader selectedImage={selectedImage} onImageChange={setSelectedImage} />
             </div>
@@ -540,6 +561,7 @@ const App: React.FC = () => {
             setPoseWearReferences((item.poseWearReferences ?? [])
               .filter(reference => showAdultReferences || !reference.adult)
               .map(reference => ({ reference })));
+            setTemplateIds(item.templateIds ?? []);
             setGeneratedContent(item.generatedContent);
             setIsHistoryOpen(false);
         }}
