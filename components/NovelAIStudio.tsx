@@ -317,10 +317,10 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   // 圖片設定
   const [width, setWidth] = useState(832);
   const [height, setHeight] = useState(1216);
-  const [steps, setSteps] = useState(23);
+  const [steps, setSteps] = useState(28);
   const [scale, setScale] = useState(modelCaps(NAI_MODELS[0].id).defaultScale);
   const [seedText, setSeedText] = useState('');
-  const [sampler, setSampler] = useState('k_euler_ancestral');
+  const [sampler, setSampler] = useState('k_dpmpp_2m_sde');
   const [noiseSchedule, setNoiseSchedule] = useState('karras');
   const [negCollapsed, toggleNeg] = useCollapsed('negative');
   const [cfgRescale, setCfgRescale] = useState(0);
