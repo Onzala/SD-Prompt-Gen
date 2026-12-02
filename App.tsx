@@ -530,7 +530,8 @@ const App: React.FC = () => {
       </main>
 
       {/* 產生圖片：切換分頁時保留狀態，所以只隱藏不卸載 */}
-      <div className={`mx-auto w-full max-w-[1440px] flex-1 p-4 lg:p-6 ${mode === 'image' ? '' : 'hidden'}`}>
+      {/* 手機版生成按鈕固定在畫面底部，底部留空避免擋住最後的內容 */}
+      <div className={`mx-auto w-full max-w-[1440px] flex-1 p-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:pb-4 lg:p-6 ${mode === 'image' ? '' : 'hidden'}`}>
         <PoseEditor
           hasApiKey={!!apiKey}
           onNeedApiKey={() => setIsApiKeyOpen(true)}

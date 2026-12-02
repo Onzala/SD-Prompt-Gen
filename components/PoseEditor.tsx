@@ -625,7 +625,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
       </div>
 
       {engine === 'gemini' && (
-        <><div className="h-20 sm:hidden" aria-hidden="true" />
+        <>
         <div className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-end gap-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:sticky sm:inset-x-auto sm:z-20 sm:rounded-b-2xl sm:pb-3 border-t border-fg/[0.08] bg-slate-900/95 px-4 py-3 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)] backdrop-blur-md">
           <button type="button" onClick={loading ? stop : handleGenerate} disabled={!loading && !canGenerate}
             className={loading ? 'btn h-10 bg-rose-500/90 px-5 text-sm text-white hover:bg-rose-500' : 'btn-primary h-10 px-5 text-sm'}>
