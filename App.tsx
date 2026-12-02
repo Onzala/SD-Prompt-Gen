@@ -321,7 +321,7 @@ const App: React.FC = () => {
               <HistoryIcon size={15} className="text-sky-300" />
               <span className="hidden md:inline">歷史紀錄</span>
               {history.length > 0 && (
-                <span className="rounded-full bg-violet-500/25 px-1.5 text-[10px] font-semibold text-violet-200">
+                <span className="hidden rounded-full bg-violet-500/25 sm:inline px-1.5 text-[10px] font-semibold text-violet-200">
                   {history.length}
                 </span>
               )}

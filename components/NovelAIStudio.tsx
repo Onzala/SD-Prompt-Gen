@@ -963,7 +963,9 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
         </span>
       </p>
 
-      <div className="sticky bottom-0 z-20 -mx-4 -mb-4 flex items-center justify-end gap-3 rounded-b-2xl border-t border-fg/[0.08] bg-slate-900/95 px-4 py-3 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)] backdrop-blur-md">
+      <div className="h-20 sm:hidden" aria-hidden="true" />
+      {/* 手機固定在畫面底部；較寬的畫面黏在卡片底部 */}
+      <div className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-end gap-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:sticky sm:inset-x-auto sm:z-20 sm:pb-3 sm:-mx-4 sm:-mb-4 sm:rounded-b-2xl border-t border-fg/[0.08] bg-slate-900/95 px-4 py-3 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)] backdrop-blur-md">
         <div className="mr-auto min-w-0 space-y-0.5 text-[11px] leading-relaxed">
           <div className="flex flex-wrap items-center gap-1.5 text-slate-300" title="依 NovelAI 網頁版的計算方式估算，實際扣點可能差 1 左右">
             <Coins size={13} className="shrink-0 text-amber-400" />
