@@ -74,6 +74,9 @@ export const BUILTIN_TEMPLATES: PromptTemplate[] = [
     instruction: 'A vertical webtoon strip: exactly three panels in one tall column with generous white space between them.' },
   { id: 'layout-cover', group: 'layout', label: '封面', description: '留出標題位置的封面構圖', hint: '描述封面主角、姿態與氣氛。',
     instruction: 'A cover illustration with the main character as the focal point and clear empty space at the top for a title.' },
+  { id: 'layout-roster', group: 'layout', label: '名冊大頭照＋旁白', description: '像畢業紀念冊或員工名冊的大頭照方格，主角在中央，旁白直書字卡疊在上面',
+    hint: '主角：外觀、服裝、名字。\n周圍的人：大概的服裝（臉會被裁掉或留白）。\n旁白字卡（2–4 句）：…',
+    instruction: 'A single comic panel showing a close-up of a printed roster page, like a yearbook or staff directory: a grid of identical head-and-shoulders ID photos with flat blue backdrops, each with a printed name centered below it, on an off-white page. The grid runs past every edge of the frame. The main character\'s photo sits in the center, fully visible and drawn in detail with a calm, neutral expression. The surrounding photos are cropped by the frame edges or by the photo border at eye level, or drawn with blank featureless faces, so only the main character is recognizable. Two to four white rectangular narration boxes with thin black borders and vertical black text overlap the grid at different heights, as in manga narration. Flat, clean linework with soft muted colors.' },
   { id: 'layout-phone', group: 'layout', label: '手機桌布', description: '直式單張，上方留白',
     instruction: 'A tall vertical single illustration, subject in the lower two thirds and calm empty space at the top.' },
 
