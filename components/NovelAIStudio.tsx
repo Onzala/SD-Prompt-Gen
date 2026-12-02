@@ -214,6 +214,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
   // 我的方案（決定估算是否套用 Opus 免費）
   const [plan, setPlan] = useState<NaiPlan>(() => getNaiPlan());
   const [isUsageOpen, setIsUsageOpen] = useState(false);
+  const [costInfoOpen, setCostInfoOpen] = useState(false); // 手機版預設收起方案與說明
   const changePlan = (next: NaiPlan) => { setPlan(next); setNaiPlan(next); };
   const [tokenDraft, setTokenDraft] = useState('');
   const [showToken, setShowToken] = useState(false);
@@ -962,7 +963,7 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
         </span>
       </p>
 
-      <div className="sticky bottom-0 z-20 -mx-4 -mb-4 flex flex-wrap items-center justify-end gap-3 rounded-b-2xl border-t border-fg/[0.08] bg-slate-900/95 px-4 py-3 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)] backdrop-blur-md">
+      <div className="sticky bottom-0 z-20 -mx-4 -mb-4 flex items-center justify-end gap-3 rounded-b-2xl border-t border-fg/[0.08] bg-slate-900/95 px-4 py-3 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.45)] backdrop-blur-md">
         <div className="mr-auto min-w-0 space-y-0.5 text-[11px] leading-relaxed">
           <div className="flex flex-wrap items-center gap-1.5 text-slate-300" title="依 NovelAI 網頁版的計算方式估算，實際扣點可能差 1 左右">
             <Coins size={13} className="shrink-0 text-amber-400" />
@@ -971,6 +972,11 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
               {cost.opusFree && <span className="text-emerald-300">（Opus 免費{cost.references ? `，Precise Reference +${cost.references}` : ''}）</span>}
               {!cost.opusFree && cost.references > 0 && <span className="text-slate-500">（生圖 {cost.generation}＋參考圖 {cost.references}）</span>}
             </span>
+            <button type="button" onClick={() => setCostInfoOpen(v => !v)} aria-expanded={costInfoOpen} aria-label="方案與用量說明"
+              className="rounded p-0.5 text-slate-400 hover:text-fg sm:hidden">
+              <ChevronDown size={14} className={`transition-transform ${costInfoOpen ? 'rotate-180' : ''}`} />
+            </button>
+            <span className={`${costInfoOpen ? 'flex' : 'hidden'} flex-wrap items-center gap-1.5 sm:flex`}>
             <select value={plan} onChange={e => changePlan(e.target.value as NaiPlan)} aria-label="我的 NovelAI 方案"
               className="rounded-md border border-fg/[0.08] bg-slate-950/60 px-1.5 py-0.5 text-[11px] text-slate-300">
               <option value="opus">我的方案：Opus</option>
@@ -980,8 +986,9 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
               className="inline-flex items-center gap-1 rounded-md border border-fg/[0.08] px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-fg/[0.06] hover:text-fg">
               <BarChart3 size={11} /> 用量紀錄
             </button>
+            </span>
           </div>
-          <div className="text-slate-500">
+          <div className={`${costInfoOpen ? '' : 'hidden'} text-slate-500 sm:block`}>
             剩餘 Anlas 請到{' '}
             <a href="https://novelai.net/image" target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 text-sky-300 hover:underline">
               NovelAI 網站 <ExternalLink size={10} />
@@ -989,12 +996,12 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
             {' '}查看（NovelAI 不允許其他網站讀取帳號餘額）。
           </div>
           {naiVersion(model).startsWith('5') && (
-            <div className="text-slate-500">V5 在 Opus 也有用量上限，超過後每張都會扣 Anlas，這裡無法得知剩餘額度。</div>
+            <div className={`${costInfoOpen ? '' : 'hidden'} text-slate-500 sm:block`}>V5 在 Opus 也有用量上限，超過後每張都會扣 Anlas，這裡無法得知剩餘額度。</div>
           )}
         </div>
         <button type="button" onClick={loading ? stop : handleGenerate} disabled={!loading && (!canGenerate || queueFull)}
           title={loading ? undefined : queueFull ? '排隊已滿，等前面的完成再送' : '送出後可以繼續調整參數，也能接著再送'}
-          className={loading ? 'btn h-10 bg-rose-500/90 px-5 text-sm text-white hover:bg-rose-500' : 'btn-primary h-10 px-5 text-sm'}>
+          className={loading ? 'btn h-10 shrink-0 bg-rose-500/90 px-5 text-sm text-white hover:bg-rose-500' : 'btn-primary h-10 shrink-0 px-5 text-sm'}>
           {loading ? <Square size={14} fill="currentColor" /> : <Sparkles size={15} />}
           {loading ? '停止' : `${img2img ? '生成（Image2Image）' : '生成'}${pendingJobs ? ` · 排隊 ${pendingJobs}` : ''}`}
         </button>

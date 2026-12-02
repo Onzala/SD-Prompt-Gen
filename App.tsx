@@ -257,9 +257,9 @@ const App: React.FC = () => {
     <div className="min-h-screen flex flex-col">
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-fg/[0.06] bg-slate-950/75 backdrop-blur-xl">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-4 lg:px-6">
+        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4 lg:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-violet-500 to-indigo-600 shadow-glow">
+            <div className="hidden h-8 w-8 shrink-0 sm:grid place-items-center rounded-lg bg-gradient-to-br from-violet-500 to-indigo-600 shadow-glow">
               <Sparkles className="h-4 w-4 text-white" />
             </div>
             <div className="min-w-0">
