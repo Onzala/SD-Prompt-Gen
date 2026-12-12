@@ -134,9 +134,10 @@ export const DANBOORU_ALIAS_MAP: Record<string, string> = {
   'ask': 'ask_(askzy)',
   'askzy': 'ask_(askzy)',
 
-  // Sho -> Danbooru tag is 'sho_(sho_lwlw)'
-  'sho': 'sho_(sho_lwlw)',
-  'sho_lwlw': 'sho_(sho_lwlw)',
+  // Sho -> Danbooru 已把 'sho_(sho_lwlw)' 改名為 'todoroki_masaru'
+  'sho': 'todoroki_masaru',
+  'sho_lwlw': 'todoroki_masaru',
+  'sho_(sho_lwlw)': 'todoroki_masaru',
 
   // TID -> Danbooru tag is 'tidsean'
   'tid': 'tidsean',
@@ -196,7 +197,7 @@ export const formatArtistMix = (picks: ArtistPick[], format: PromptFormat): stri
 
 // ==========================================
 // 5. 100% Verified Danbooru Artists Database
-// All tags are verified on Danbooru with active post counts
+// postCount 於 2026-12-12 取自 Danbooru；清單顯示時依此由多到少排序
 // ==========================================
 export const DANBOORU_ARTISTS: DanbooruArtist[] = [
   // --- 極致厚塗 / 幻想美學 (Painterly / Fantasy) ---
@@ -206,7 +207,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '極致厚塗',
     description: 'Danbooru 官方標籤為 krenz。透視光影大師、古典油畫筆觸、大師級構圖人體',
     popular: true,
-    postCount: 152
+    postCount: 154
   },
   {
     tag: 'wlop',
@@ -214,7 +215,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '極致厚塗',
     description: '極致光影、冷艷幻想、厚塗半寫實、飄逸長髮與絕美金屬光澤',
     popular: true,
-    postCount: 730
+    postCount: 404
   },
   {
     tag: 'ciloranko',
@@ -222,7 +223,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '極致厚塗',
     description: '通透薄塗厚塗、空靈眼神、細膩通透的少女肌膚與服裝質感',
     popular: true,
-    postCount: 406
+    postCount: 265
   },
   {
     tag: 'ask_(askzy)',
@@ -230,7 +231,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '極致厚塗',
     description: '神仙級精緻五官、高貴典雅氣質、華麗金屬與羽毛質感',
     popular: true,
-    postCount: 145
+    postCount: 616
   },
   {
     tag: 'fuzichoco',
@@ -238,7 +239,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '極致厚塗',
     description: '極致和風幻想、萬花筒般繁複細膩的色彩層次與空間縱深',
     popular: true,
-    postCount: 1395
+    postCount: 1180
   },
   {
     tag: 'tidsean',
@@ -246,10 +247,10 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '極致厚塗',
     description: '絲滑絲綢質感、細膩柔和的光澤、楚楚動人的少女神韻',
     popular: true,
-    postCount: 282
+    postCount: 459
   },
   {
-    tag: 'sho_(sho_lwlw)',
+    tag: 'todoroki_masaru',
     name: 'Sho (sho_lwlw)',
     category: '極致厚塗',
     description: '高對比強烈光影、立體感雕塑五官、深邃冷峻的電影質感',
@@ -261,7 +262,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '極致厚塗',
     description: '超高動態筆觸、狂野厚塗表現力、強烈戲劇性戰鬥光影',
     popular: true,
-    postCount: 2892
+    postCount: 2913
   },
 
   // --- 日系萌系 / 流行動漫 (Anime / Moe / Pop) ---
@@ -271,7 +272,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '日系萌系',
     description: '高飽和絢爛色彩、普普藝術潮流感、強烈視覺衝擊與生動神態',
     popular: true,
-    postCount: 485
+    postCount: 1127
   },
   {
     tag: 'kantoku',
@@ -279,7 +280,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '日系萌系',
     description: '經典格子裙與下擺、通透水靈美少女、頂級賽璐珞上色',
     popular: true,
-    postCount: 2439
+    postCount: 2484
   },
   {
     tag: 'anmi',
@@ -287,7 +288,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '日系萌系',
     description: '果凍般透明膚感、輕盈水滴與泡泡光澤、治癒系軟萌少女',
     popular: true,
-    postCount: 1699
+    postCount: 686
   },
   {
     tag: 'tiv',
@@ -295,7 +296,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '日系萌系',
     description: '極致清秀五官、輕小說插畫經典、清澈透明的青春少女感',
     popular: true,
-    postCount: 1045
+    postCount: 497
   },
   {
     tag: 'morikura_en',
@@ -303,7 +304,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '日系萌系',
     description: '女子高中生日常光影、柔和親和力、自然生動的微表情與髮絲',
     popular: true,
-    postCount: 790
+    postCount: 754
   },
   {
     tag: 'shirabi',
@@ -311,22 +312,22 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '日系萌系',
     description: 'Danbooru 標籤為 shirabi。銳利眼神、動態緊繃感、86/龍王的工作插畫名師',
     popular: true,
-    postCount: 1051
+    postCount: 1058
   },
   {
     tag: 'rurudo',
     name: 'rurudo',
     category: '日系萌系',
-    description: '小惡魔系精緻蘿莉、繁複蕾絲緞帶、軟萌中帶微誘惑',
+    description: '小惡魔系精緻角色、繁複蕾絲緞帶、柔和粉彩配色',
     popular: true,
-    postCount: 1251
+    postCount: 218
   },
   {
     tag: 'alchemaniac',
     name: 'Alchemaniac',
     category: '日系萌系',
     description: '明日方舟斯卡蒂之父、清冷通透水潤感、深邃神秘氣質',
-    postCount: 484
+    postCount: 305
   },
   {
     tag: 'hiten_(hitenkei)',
@@ -334,7 +335,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '日系萌系',
     description: '唯美青春光影、極致細膩的制服與透明感黑絲',
     popular: true,
-    postCount: 927
+    postCount: 938
   },
   {
     tag: 'tony_taka',
@@ -342,7 +343,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '日系萌系',
     description: '光學美少女大師、光明系列畫師、極度通透柔潤的身材線條',
     popular: true,
-    postCount: 3177
+    postCount: 3180
   },
   {
     tag: 'ixy',
@@ -350,7 +351,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '日系萌系',
     description: '超高人氣推特速塗名師、簡潔俐落線條、生動靈活的表情神態',
     popular: true,
-    postCount: 3030
+    postCount: 3032
   },
 
   // --- 賽博科幻 / 機甲潮流 (Cyberpunk / Mecha / Tech) ---
@@ -360,7 +361,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '賽博科幻',
     description: '罪惡王冠/EGOIST御用、銳利科技線條、冷峻未來感金屬質感',
     popular: true,
-    postCount: 531
+    postCount: 490
   },
   {
     tag: 'huke',
@@ -368,7 +369,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '賽博科幻',
     description: '黑岩射手/命運石之門、重金屬鏽蝕紋理、粗獷深色顆粒美學',
     popular: true,
-    postCount: 2841
+    postCount: 2842
   },
   {
     tag: 'neco',
@@ -376,14 +377,14 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '賽博科幻',
     description: 'Danbooru 官方標籤為 neco。重兵裝女子高中生、極簡工業機械冷感',
     popular: true,
-    postCount: 501
+    postCount: 506
   },
   {
     tag: 'dsmile',
     name: 'dSmile',
     category: '賽博科幻',
     description: '通透立體光學上色、前衛科技時尚服裝設計',
-    postCount: 412
+    postCount: 654
   },
 
   // --- 唯美清新 / 風景氛圍 (Aesthetic / Landscape) ---
@@ -393,7 +394,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '唯美風景',
     description: '初音未來名師、空靈神聖感、星空光斑與水晶結晶質感',
     popular: true,
-    postCount: 1111
+    postCount: 514
   },
   {
     tag: 'swd3e2',
@@ -401,7 +402,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '唯美風景',
     description: '明日方舟宏大世界觀、電影級大氣霧氣、深遠宏大的景深氛圍',
     popular: true,
-    postCount: 1289
+    postCount: 1464
   },
   {
     tag: 'atdan',
@@ -409,7 +410,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '唯美風景',
     description: '韓系精緻妝容、高質感時尚服飾剪裁、極度清純迷人',
     popular: true,
-    postCount: 789
+    postCount: 1036
   },
   {
     tag: 'yoneyama_mai',
@@ -417,7 +418,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '唯美風景',
     description: '動畫級流動光感、極致層次感與現代藝術幾何光斑美學',
     popular: true,
-    postCount: 329
+    postCount: 332
   },
 
   // --- 暗黑奇幻 / 獨特風格 (Dark / Fantasy / Stylized) ---
@@ -427,7 +428,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '暗黑奇幻',
     description: 'TYPE-MOON 靈魂畫師、Fate 系列經典英靈五官與風衣輪廓',
     popular: true,
-    postCount: 2173
+    postCount: 2199
   },
   {
     tag: 'kuroboshi_kouhaku',
@@ -435,7 +436,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '暗黑奇幻',
     description: '奇諾之旅/FGO阿比蓋兒、童話復古與克蘇魯神話暗黑美學',
     popular: true,
-    postCount: 878
+    postCount: 883
   },
   {
     tag: 'lack',
@@ -443,7 +444,7 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '暗黑奇幻',
     description: '厚重狂野筆觸、張力十足的暗黑戰鬥場景、FGO岡田以藏',
     popular: true,
-    postCount: 1774
+    postCount: 1363
   },
   {
     tag: 'rinotuna',
@@ -451,20 +452,20 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '暗黑奇幻',
     description: '極致擬人化天才、將物品轉化為精妙角色特徵、靈動幽默',
     popular: true,
-    postCount: 508
+    postCount: 747
   },
   {
     tag: 'modare',
     name: 'Modare',
     category: '暗黑奇幻',
     description: '精準人體結構、曼妙曲線與獨特時尚美學',
-    postCount: 264
+    postCount: 1086
   },
   {
     tag: 'terada_tera',
     name: '寺田てら (Terada Tera)',
     category: '暗黑奇幻',
     description: '強烈美式街頭塗鴉感、極限高對比配色、古怪靈動的角色表情',
-    postCount: 642
+    postCount: 651
   }
 ];

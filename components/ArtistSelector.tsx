@@ -40,7 +40,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
   const [isSearchingOnline, setIsSearchingOnline] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
 
-  // Filter curated artists
+  // 推薦名單：依風格分類與搜尋篩選，再依 Danbooru 作品數由多到少排序
   const filteredArtists = useMemo(() => {
     return DANBOORU_ARTISTS.filter(artist => {
       const matchesCategory = selectedCategory === '全部' || artist.category === selectedCategory;
@@ -50,7 +50,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
         artist.tag.toLowerCase().includes(q) ||
         artist.description.toLowerCase().includes(q);
       return matchesCategory && matchesQuery;
-    });
+    }).sort((a, b) => (b.postCount ?? 0) - (a.postCount ?? 0));
   }, [searchQuery, selectedCategory]);
 
   // Live search directly querying Danbooru Category 1 (Artist) ordered by post count
@@ -396,6 +396,9 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
             )}
 
             {/* Curated 100% verified artist list */}
+            {filteredArtists.length > 0 && (
+              <div className="px-1 text-[10px] text-slate-500">推薦名單（依 Danbooru 作品數由多到少）</div>
+            )}
             {filteredArtists.map(artist => {
               const isSelected = isPicked(artist.tag);
               return (
@@ -421,7 +424,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
                       </span>
                       {artist.postCount !== undefined && (
                         <span className="text-[10px] text-slate-400 font-mono">
-                          ({artist.postCount} 篇)
+                          ({artist.postCount.toLocaleString()} 篇)
                         </span>
                       )}
                       <span className="text-[10px] text-slate-500">
