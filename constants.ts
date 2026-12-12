@@ -199,6 +199,8 @@ export const formatArtistMix = (picks: ArtistPick[], format: PromptFormat): stri
 // 5. 100% Verified Danbooru Artists Database
 // postCount 於 2026-12-12 取自 Danbooru；清單顯示時依此由多到少排序
 // ==========================================
+export const ADULT_ARTIST_CATEGORY = '18+';
+
 export const DANBOORU_ARTISTS: DanbooruArtist[] = [
   // --- 極致厚塗 / 幻想美學 (Painterly / Fantasy) ---
   {
@@ -467,5 +469,140 @@ export const DANBOORU_ARTISTS: DanbooruArtist[] = [
     category: '暗黑奇幻',
     description: '強烈美式街頭塗鴉感、極限高對比配色、古怪靈動的角色表情',
     postCount: 651
+  },
+
+  // --- 18+（擅長成人向、成熟角色；收錄前查過 Danbooru，排除常畫幼態題材的畫師） ---
+  {
+    tag: 'houtengeki',
+    name: '方天戟 (Houtengeki)',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '飽滿賽璐珞上色、亮澤肌膚、豐滿成熟的角色體態',
+    postCount: 2517
+  },
+  {
+    tag: 'personal_ami',
+    name: 'Personal Ami',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '俐落線條、柔亮膚色、肉感曲線與大膽構圖',
+    postCount: 1842
+  },
+  {
+    tag: 'butcha-u',
+    name: 'Butcha-U',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '漫畫感線稿、厚實肉感體態、強烈情緒張力',
+    postCount: 1596
+  },
+  {
+    tag: 'cutesexyrobutts',
+    name: 'Cutesexyrobutts',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '乾淨粗線條、平塗陰影、健美有力的成熟體態',
+    postCount: 1516
+  },
+  {
+    tag: 'optionaltypo',
+    name: 'OptionalTypo',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '細緻柔滑的賽璐珞上色、成熟女性與優雅光影',
+    postCount: 1419
+  },
+  {
+    tag: 'dandon_fuga',
+    name: 'Dandon Fuga',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '鮮豔配色、亮面肌膚質感、豐腴曲線與動感姿勢',
+    postCount: 1391
+  },
+  {
+    tag: "yamashita_shun'ya",
+    name: "山下しゅんや (Yamashita Shun'ya)",
+    category: ADULT_ARTIST_CATEGORY,
+    description: '美式 Pin-up 風格、立體光澤、健康性感的模型感造型',
+    postCount: 1278
+  },
+  {
+    tag: 'tofuubear',
+    name: 'Tofuubear',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '柔軟肌膚質感、細膩漸層、圓潤豐滿的體態',
+    postCount: 1073
+  },
+  {
+    tag: 'melowh',
+    name: 'Melowh',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '電影感光影、半厚塗、成熟女性的性感姿態',
+    postCount: 1069
+  },
+  {
+    tag: 'sciamano240',
+    name: 'Sciamano240',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '乾淨線稿、飽和色彩、美漫與日系混合的 Pin-up',
+    postCount: 1052
+  },
+  {
+    tag: 'sakimichan',
+    name: 'Sakimichan',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '柔焦厚塗、絲滑肌膚光澤、華麗打光的半寫實人像',
+    postCount: 1021
+  },
+  {
+    tag: 'neoartcore',
+    name: 'NeoArtCorE',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '高光澤半寫實厚塗、緊身服裝質感、精緻臉部',
+    postCount: 1021
+  },
+  {
+    tag: 'shexyo',
+    name: 'Shexyo',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '銳利線條、明快陰影、成熟冷豔的角色氣質',
+    postCount: 1011
+  },
+  {
+    tag: 'redrop',
+    name: 'Redrop',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '韓系細膩上色、濕潤光澤、成熟女性與時尚服裝',
+    postCount: 980
+  },
+  {
+    tag: 'cian_yo',
+    name: 'Cian Yo',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '韓系半厚塗、柔和打光、細緻肌膚與豐滿體態',
+    postCount: 944
+  },
+  {
+    tag: 'nanoless',
+    name: 'Nanoless',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '誇張體態比例、亮面上色、俐落美漫式輪廓',
+    postCount: 813
+  },
+  {
+    tag: 'speedl00ver',
+    name: 'Speedl00ver',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '韓系厚塗、戲劇性打光、立體肌膚與肉感描寫',
+    postCount: 620
+  },
+  {
+    tag: 'hioyami',
+    name: 'Hioyami',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '細緻布料皺褶、柔潤膚色、含蓄性感的成熟女性',
+    postCount: 587
+  },
+  {
+    tag: 'incase',
+    name: 'InCase',
+    category: ADULT_ARTIST_CATEGORY,
+    description: '復古暖色調、歐美漫畫筆觸、自然生動的表情',
+    postCount: 432
   }
 ];

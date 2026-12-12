@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  DANBOORU_ARTISTS, resolveDanbooruTag, formatArtistPick, formatArtistMix,
+  ADULT_ARTIST_CATEGORY, DANBOORU_ARTISTS, resolveDanbooruTag, formatArtistPick, formatArtistMix,
   ARTIST_WEIGHT_MIN, ARTIST_WEIGHT_MAX, MAX_MIXED_ARTISTS,
 } from '../constants';
 import { ArtistPick, DanbooruArtist, PromptFormat } from '../types';
@@ -14,7 +14,7 @@ interface ArtistSelectorProps {
   disabled: boolean;
 }
 
-const CATEGORIES = ['全部', '極致厚塗', '日系萌系', '賽博科幻', '唯美風景', '暗黑奇幻'];
+const CATEGORIES = ['全部', '極致厚塗', '日系萌系', '賽博科幻', '唯美風景', '暗黑奇幻', ADULT_ARTIST_CATEGORY];
 
 const lookupArtist = (tag: string): DanbooruArtist => {
   const canonicalTag = resolveDanbooruTag(tag);
@@ -43,8 +43,11 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
   // 推薦名單：依風格分類與搜尋篩選，再依 Danbooru 作品數由多到少排序
   const filteredArtists = useMemo(() => {
     return DANBOORU_ARTISTS.filter(artist => {
-      const matchesCategory = selectedCategory === '全部' || artist.category === selectedCategory;
       const q = searchQuery.trim().toLowerCase();
+      // 「全部」平常不列出 18+，搜尋時才一併比對
+      const matchesCategory = selectedCategory === '全部'
+        ? artist.category !== ADULT_ARTIST_CATEGORY || !!q
+        : artist.category === selectedCategory;
       const matchesQuery = !q || 
         artist.name.toLowerCase().includes(q) ||
         artist.tag.toLowerCase().includes(q) ||
@@ -323,7 +326,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
           </div>
 
           {/* Category Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-2">
+          <div className="flex flex-wrap items-center gap-1.5 pb-2">
             {CATEGORIES.map(cat => (
               <button
                 key={cat}
