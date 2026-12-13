@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   PersonStanding, X, Download, Square, Sparkles, AlertCircle, FlaskConical, Info, Palette, ScanSearch, Brush, Plus,
   ImageIcon, PackageOpen, Expand, ImageUpscale, Loader2, Undo2, FolderCheck, FolderPlus, FolderOpen, Check, RefreshCw,
@@ -17,6 +17,7 @@ import {
   pickAutoSaveDirectory, queryDirectoryPermission, rememberDirectory, requestDirectoryPermission,
   saveGeneratedResultToDirectory, saveGeneratedResultToLocal, type DirectoryHandleWithPermission,
 } from '../services/localSaveService';
+import { checkLocalHistoryAvailable, loadSavedImageHistory, loadSavedNaiParams, readResultImage, resultImageDataUrl, savedImageUrl } from '../services/localHistory';
 import { preparePoseWearReference, referenceName, type SelectedPoseWearReference } from '../services/posewear';
 import {
   ASPECT_RATIOS, IMAGE_MODELS, MAX_STYLE_REFS, analyzeArtStyle, fileToScaledDataUrl, generatePoseImage, restyleImage,
@@ -43,6 +44,7 @@ interface ResultEntry extends PoseEditResult {
   kind: 'pose' | 'restyle' | 'nai' | 'upscale';
   seed?: number;
   naiParams?: NaiFormParams; // NovelAI 生成當時的設定，供回填
+  hasNaiParams?: boolean;
   saveStatus?: SaveStatus;
   savedFile?: string;
   savedTarget?: string;
@@ -109,6 +111,11 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [results, setResults] = useState<ResultEntry[]>([]);
+  const [savedOffset, setSavedOffset] = useState<number | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
+  const historyRequest = useRef(false);
+  const lastResultId = useRef(0);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [engine, setEngine] = useState<Engine>('gemini');
   useEffect(() => { if (naiImport) setEngine('novelai'); }, [naiImport?.nonce]);
@@ -128,6 +135,44 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const mountedRef = useRef(true);
   const loading = busy !== null;
   const hasOutfit = outfitSel.length > 0;
+
+  const loadHistoryPage = useCallback(async (offset: number) => {
+    if (historyRequest.current) return;
+    historyRequest.current = true;
+    setSavedOffset(offset);
+    setHistoryLoading(true);
+    setHistoryError(false);
+    try {
+      const { entries, next } = await loadSavedImageHistory(offset);
+      if (!mountedRef.current) return;
+      setResults(previous => {
+        const ids = new Set(previous.map(result => result.id));
+        const files = new Set(previous.map(result => result.savedFile));
+        const restored: ResultEntry[] = entries.filter(entry => !ids.has(entry.id) && !files.has(entry.file)).map(entry => ({
+          ...entry,
+          image: savedImageUrl(entry.file),
+          saveStatus: 'saved',
+          savedFile: entry.file,
+          savedTarget: 'GenDownloads',
+        }));
+        return [...previous, ...restored];
+      });
+      setSavedOffset(next);
+    } catch {
+      if (mountedRef.current) setHistoryError(true);
+    } finally {
+      historyRequest.current = false;
+      if (mountedRef.current) setHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void checkLocalHistoryAvailable().then(available => {
+      if (active && available) void loadHistoryPage(0);
+    });
+    return () => { active = false; };
+  }, [loadHistoryPage]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -266,7 +311,16 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
       return;
     }
 
-    const res = await saveGeneratedResultToLocal(payload);
+    const res = await saveGeneratedResultToLocal({
+      ...payload,
+      history: {
+        id: entry.id,
+        usedModel: entry.usedModel,
+        seed: entry.seed,
+        text: entry.text,
+        naiParams: entry.naiParams,
+      },
+    });
     if (!mountedRef.current) return;
     if (res.status === 'saved') {
       setLocalSaveAvailable(true);
@@ -293,9 +347,11 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const pushResult = (res: PoseEditResult, kind: ResultEntry['kind'], seed?: number, naiParams?: NaiFormParams) => {
     const canDirAutoSave = !!dirHandleRef.current && dirStatusRef.current === 'ready';
     const canAutoSave = !!res.image && (localSaveAvailable !== false || canDirAutoSave);
+    const id = Math.max(Date.now(), lastResultId.current + 1);
+    lastResultId.current = id;
     const entry: ResultEntry = {
       ...res,
-      id: Date.now(),
+      id,
       kind,
       seed,
       naiParams,
@@ -349,7 +405,17 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
         characterImage, styleRefs, styleDescription: style, pose, outfit, extraInstruction: extra,
         model, aspectRatio, imageSize, signal,
       });
-      if (!signal.aborted) pushResult(res, 'pose');
+      if (!signal.aborted) pushResult({
+        ...res,
+        text: [
+          `尺寸：${aspectRatio} · ${imageSize}`,
+          `姿勢：${[pose.title, pose.description].filter(Boolean).join(' · ') || '參考圖片'}`,
+          outfit && `服裝：${[outfit.title, outfit.description].filter(Boolean).join(' · ')}`,
+          style.trim() && `畫風：${style.trim()}`,
+          extra.trim() && `補充指示：${extra.trim()}`,
+          res.text,
+        ].filter(Boolean).join('\n'),
+      }, 'pose');
     });
   };
 
@@ -358,10 +424,18 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     const draftImage = active.image;
     return run('restyle', async signal => {
       const res = await restyleImage({
-        characterImage, styleRefs, styleDescription, draftImage, keepDraftOutfit: hasOutfit, extraInstruction: extra,
+        characterImage, styleRefs, styleDescription, draftImage: await resultImageDataUrl(draftImage), keepDraftOutfit: hasOutfit, extraInstruction: extra,
         model, aspectRatio, imageSize, signal,
       });
-      if (!signal.aborted) pushResult(res, 'restyle');
+      if (!signal.aborted) pushResult({
+        ...res,
+        text: [
+          `尺寸：${aspectRatio} · ${imageSize}`,
+          styleDescription.trim() && `畫風：${styleDescription.trim()}`,
+          extra.trim() && `補充指示：${extra.trim()}`,
+          res.text,
+        ].filter(Boolean).join('\n'),
+      }, 'restyle');
     });
   };
 
@@ -372,25 +446,32 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
 
   // 把這張圖當時的設定填回 NovelAI 表單
   const [restoreRequest, setRestoreRequest] = useState<NaiRestoreRequest | null>(null);
-  const handleRestore = (full: boolean) => {
-    if (!active?.naiParams) return;
-    setEngine('novelai');
-    setRestoreRequest({ params: active.naiParams, full, nonce: Date.now() });
+  const handleRestore = async (full: boolean) => {
+    if (!active) return;
+    try {
+      const params = active.naiParams ?? (active.hasNaiParams && active.savedFile ? await loadSavedNaiParams(active.savedFile) : undefined);
+      if (!params) return;
+      setEngine('novelai');
+      setRestoreRequest({ params, full, nonce: Date.now() });
+    } catch (error) {
+      setWarning(error instanceof Error ? error.message : '無法回填 NovelAI 參數。');
+    }
   };
 
   const upscalePending = !!active && naiQueue.jobs.some(j => j.sourceId === active.id && j.status !== 'failed');
   const handleUpscale = () => {
     if (!active?.image || !activeSize || upscaleCost == null) return;
-    const { image, usedModel, text, seed, naiParams } = active;
+    const { image, usedModel, text, seed, naiParams, hasNaiParams, savedFile } = active;
     if (!getNovelAIToken()) return setError('放大需要 NovelAI token，請先到 NovelAI 分頁填入 Persistent API Token。');
     enqueueNai(`放大 ${UPSCALE_FACTOR}× · ${usedModel}`, async signal => {
-      const upscaled = await upscaleNovelAIImage({ token: getNovelAIToken(), image, signal });
+      const params = naiParams ?? (hasNaiParams && savedFile ? await loadSavedNaiParams(savedFile) : undefined);
+      const upscaled = await upscaleNovelAIImage({ token: getNovelAIToken(), image: await resultImageDataUrl(image), signal });
       recordNaiUpscale(upscaleCost); // 已扣 Anlas，即使這時按了停止也要記
       if (signal.aborted) return;
       const note = `Upscale ${UPSCALE_FACTOR}×（原圖 ${activeSize.width}×${activeSize.height}）`;
       pushResultRef.current({
         image: upscaled, usedModel: `${usedModel} · Upscale ${UPSCALE_FACTOR}×`, text: [text, note].filter(Boolean).join('\n'),
-      }, 'upscale', seed, naiParams);
+      }, 'upscale', seed, params);
     }, active.id);
   };
 
@@ -398,37 +479,39 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     if (!entry.image) return;
     const a = document.createElement('a');
     a.href = entry.image;
-    a.download = `${fileBase(entry)}.${imageExt(entry.image)}`;
+    a.download = entry.savedFile ?? `${fileBase(entry)}.${imageExt(entry.image)}`;
     a.click();
   };
 
-  // 打包下載：所有有圖的結果＋每張的參數文字檔，壓成一個 zip
-  const downloadAll = () => {
+  // 將已載入的圖片及參數文字壓成一個 zip
+  const downloadAll = async () => {
     const withImage = results.filter(r => r.image);
     if (!withImage.length) return;
     const files: Record<string, Uint8Array> = {};
     const usedNames = new Set<string>();
-    for (const entry of [...withImage].reverse()) {
-      const rawBase = fileBase(entry);
-      let base = rawBase;
-      for (let n = 1; usedNames.has(base); n++) base = `${rawBase}-${n}`;
-      usedNames.add(base);
-      const b64 = entry.image!.split(',')[1] ?? '';
-      const bin = atob(b64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      files[`${base}.${imageExt(entry.image!)}`] = bytes;
-      const info = entryInfoText(entry);
-      if (info) files[`${base}.txt`] = strToU8(info);
+    try {
+      for (const entry of [...withImage].reverse()) {
+        const rawBase = fileBase(entry);
+        let base = rawBase;
+        for (let n = 1; usedNames.has(base); n++) base = `${rawBase}-${n}`;
+        usedNames.add(base);
+        const image = await readResultImage(entry.image!);
+        const extension = entry.savedFile?.split('.').pop() ?? imageExt(entry.image!);
+        files[`${base}.${extension}`] = new Uint8Array(await image.arrayBuffer());
+        const info = entryInfoText(entry);
+        if (info) files[`${base}.txt`] = strToU8(info);
+      }
+      // 圖片本身已壓縮，用 level 0 只打包不再壓。
+      const zipped = zipSync(files, { level: 0 });
+      const url = URL.createObjectURL(new Blob([zipped as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `images-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.zip`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch {
+      setWarning('無法打包圖片，請確認已存檔的圖片仍在 GenDownloads。');
     }
-    // 圖片本身已壓縮，用 level 0 只打包不再壓，速度最快
-    const zipped = zipSync(files, { level: 0 });
-    const url = URL.createObjectURL(new Blob([zipped as Uint8Array<ArrayBuffer>], { type: 'application/zip' }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `images-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.zip`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
   };
   const imageCount = results.filter(r => r.image).length;
   // 全螢幕看圖
@@ -715,14 +798,14 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
         <div className="flex items-center gap-2">
           {results.length > 0 && <span className="text-[11px] text-slate-500">{results.length} 張</span>}
           {imageCount > 1 && (
-            <button type="button" onClick={downloadAll} className="btn-ghost h-8" title="所有圖片和參數打包成一個 zip">
+            <button type="button" onClick={downloadAll} className="btn-ghost h-8" title="將已載入的圖片和參數打包成一個 zip">
               <PackageOpen size={13} /> 打包下載（{imageCount}）
             </button>
           )}
         </div>
       </div>
         <div className="space-y-3 px-4 pb-4" aria-live="polite">
-          {!loading && !error && !warning && naiQueue.jobs.length === 0 && results.length === 0 && (
+          {!loading && !historyLoading && !error && !warning && naiQueue.jobs.length === 0 && results.length === 0 && (
             <div className="grid min-h-[320px] place-items-center rounded-xl border border-dashed border-fg/[0.08] text-center">
               <div className="space-y-2 px-6 text-slate-500">
                 <ImageIcon size={28} className="mx-auto opacity-60" />
@@ -810,6 +893,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                   <figcaption className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span>{active.kind === 'restyle' ? '風格校正 · ' : ''}{active.usedModel}</span>
+                      {active.seed != null && <span>Seed {active.seed}</span>}
                       {active.saveStatus === 'saving' && (
                         <span className="text-slate-400">正在自動存檔…</span>
                       )}
@@ -835,7 +919,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                       )}
                     </span>
                     <span className="flex flex-wrap gap-1.5">
-                      {active.naiParams && (
+                      {(active.naiParams || active.hasNaiParams) && (
                         <>
                           <button type="button" onClick={() => handleRestore(false)} disabled={loading} className="btn-ghost h-8"
                             title="把這張的 prompt、負面、角色欄填回左邊，其他設定不變">
@@ -873,14 +957,14 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
           )}
           {results.length > 1 && (
             <div>
-              <p className="mb-1 text-[11px] text-slate-500">這次開啟後的結果（重新整理會清空）</p>
+              <p className="mb-1 text-[11px] text-slate-500">生圖結果</p>
               <div className="flex gap-1.5 overflow-x-auto pb-1">
                 {results.map(r => (
                   <button key={r.id} type="button" onClick={() => setActiveId(r.id)}
                     className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border ${r.id === active?.id ? 'border-violet-400' : 'border-fg/[0.08] hover:border-fg/20'}`}
-                    aria-label={`檢視結果 ${new Date(r.id).toLocaleTimeString('zh-TW')}`}>
+                    aria-label={`檢視結果 ${new Date(r.id).toLocaleString('zh-TW')}`}>
                     {r.image
-                      ? <img src={r.image} alt="" className="h-full w-full object-cover" />
+                      ? <img src={r.image} alt="" loading="lazy" className="h-full w-full object-cover" />
                       : <span className="grid h-full w-full place-items-center bg-amber-500/10 text-amber-300"><AlertCircle size={14} /></span>}
                     {r.kind === 'upscale' && <ImageUpscale size={10} className="absolute bottom-0.5 right-0.5 text-white drop-shadow" />}
                     {r.kind === 'restyle' && <Brush size={10} className="absolute bottom-0.5 right-0.5 text-white drop-shadow" />}
@@ -888,6 +972,13 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                 ))}
               </div>
             </div>
+          )}
+          {historyLoading && <p role="status" className="text-xs text-slate-400">正在載入生圖歷史…</p>}
+          {historyError && <p role="alert" className="text-xs text-amber-300">無法載入 GenDownloads 的生圖歷史。</p>}
+          {savedOffset !== null && !historyLoading && (
+            <button type="button" className="btn-ghost h-8" onClick={() => void loadHistoryPage(savedOffset)}>
+              {historyError ? '重試載入歷史' : '載入更多舊圖'}
+            </button>
           )}
         </div>
     </section>

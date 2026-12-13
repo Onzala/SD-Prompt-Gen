@@ -1,7 +1,10 @@
+import type { ImageHistoryMetadata } from './localHistory';
+
 export interface LocalSavePayload {
   baseName: string;
   imageDataUrl: string;
   infoText?: string;
+  history?: ImageHistoryMetadata;
 }
 
 export interface LocalSaveResult {

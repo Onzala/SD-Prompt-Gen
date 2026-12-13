@@ -24,6 +24,7 @@ import {
 } from './services/promptTemplates';
 import { preparePoseWearReference, type SelectedPoseWearReference } from './services/posewear';
 import { useTheme } from './hooks/useTheme';
+import { checkLocalHistoryAvailable, updateLocalPromptHistory, type PromptHistoryChange } from './services/localHistory';
 
 const STYLE_STORAGE = 'sd_prompt_styles_selected';
 const STOPPED_MESSAGE = '已停止生成。';
@@ -53,7 +54,15 @@ const App: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [history, setHistory] = useState<HistoryItem[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('sd_prompt_history') ?? '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch { return []; }
+  });
+  const initialHistory = useRef(history);
+  const historyWrites = useRef<Promise<void>>(Promise.resolve());
+  const historyVersion = useRef(0);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
 
@@ -79,15 +88,33 @@ const App: React.FC = () => {
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    try {
-      const savedHistory = localStorage.getItem('sd_prompt_history');
-      if (savedHistory) setHistory(JSON.parse(savedHistory));
-    } catch (e) { console.error(e); }
+    let active = true;
+    historyWrites.current = historyWrites.current.then(async () => {
+      if (!active || !await checkLocalHistoryAvailable()) return;
+      const entries = await updateLocalPromptHistory({ action: 'initialize', entries: initialHistory.current });
+      if (active && entries && historyVersion.current === 0) setHistory(entries);
+    }).catch(() => { if (active) setError('無法載入 GenDownloads 的提示詞歷史。'); });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('sd_prompt_history', JSON.stringify(history));
+    try { localStorage.setItem('sd_prompt_history', JSON.stringify(history)); }
+    catch { /* The local disk history can still be used if browser storage is unavailable. */ }
   }, [history]);
+
+  const changeHistory = (change: Exclude<PromptHistoryChange, { action: 'initialize' }>) => {
+    const version = ++historyVersion.current;
+    setHistory(previous => {
+      if (change.action === 'add') return [change.entry, ...previous].slice(0, 50);
+      if (change.action === 'delete') return previous.filter(entry => entry.id !== change.id);
+      return [];
+    });
+    historyWrites.current = historyWrites.current.then(async () => {
+      if (!await checkLocalHistoryAvailable()) return;
+      const entries = await updateLocalPromptHistory(change);
+      if (entries && historyVersion.current === version) setHistory(entries);
+    }).catch(() => setError('無法更新 GenDownloads 的提示詞歷史。瀏覽器仍保留這次的紀錄。'));
+  };
 
   // 自動備援通知幾秒後自動收起
   useEffect(() => {
@@ -171,7 +198,7 @@ const App: React.FC = () => {
         templateIds: activeTemplates.length ? activeTemplates.map(t => t.id) : undefined,
         styles: styles.length ? styles : undefined,
       };
-      setHistory(prev => [newItem, ...prev].slice(0, 50));
+      changeHistory({ action: 'add', entry: newItem });
 
       // 異步生成建議
       setLoadingSuggestions(true);
@@ -585,8 +612,8 @@ const App: React.FC = () => {
             setGeneratedContent(item.generatedContent);
             setIsHistoryOpen(false);
         }}
-        onClear={() => setHistory([])}
-        onDelete={(id) => setHistory(prev => prev.filter(i => i.id !== id))}
+        onClear={() => changeHistory({ action: 'clear' })}
+        onDelete={(id) => changeHistory({ action: 'delete', id })}
       />
     </div>
   );
