@@ -114,7 +114,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   useEffect(() => { if (naiImport) setEngine('novelai'); }, [naiImport?.nonce]);
   // 服裝（素材庫）
   const [outfitSel, setOutfitSel] = useState<SelectedPoseWearReference[]>([]);
-  // 本機自動存檔至 Downloads/ 狀態（null = 偵測中、true = Vite 本機伺服器可用、false = 純靜態環境）
+  // 本機自動存檔至 GenDownloads/ 狀態（null = 偵測中、true = Vite 本機伺服器可用、false = 純靜態環境）
   const [localSaveAvailable, setLocalSaveAvailable] = useState<boolean | null>(null);
   // 瀏覽器 File System Access API 自動存檔資料夾（供線上版 GitHub Pages 使用）
   const [dirHandle, setDirHandle] = useState<DirectoryHandleWithPermission | null>(null);
@@ -182,7 +182,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const handleOpenSaveDir = async () => {
     try {
       const ok = await openLocalDownloadsFolder();
-      if (!ok) setWarning('無法開啟本機 Downloads 資料夾。');
+      if (!ok) setWarning('無法開啟本機 GenDownloads 資料夾。');
     } catch (e: any) {
       setWarning(e?.message || '無法開啟資料夾。');
     }
@@ -270,7 +270,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     if (!mountedRef.current) return;
     if (res.status === 'saved') {
       setLocalSaveAvailable(true);
-      updateEntrySaveState(entry.id, { saveStatus: 'saved', savedFile: res.imageFile, savedTarget: res.targetName ?? 'Downloads', saveError: undefined });
+      updateEntrySaveState(entry.id, { saveStatus: 'saved', savedFile: res.imageFile, savedTarget: res.targetName ?? 'GenDownloads', saveError: undefined });
     } else if (res.status === 'unavailable') {
       setLocalSaveAvailable(false);
       // 偵測到是純靜態環境，若使用者已授權資料夾則順手改走 File System Access API
@@ -645,15 +645,15 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
             <span className="inline-flex items-center gap-1.5">
               <span
                 className="chip border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
-                title="每次生成圖片都會自動將圖片與參數文字存進專案 Downloads 資料夾"
+                title="每次生成圖片都會自動將圖片與參數文字存進專案 GenDownloads 資料夾"
               >
-                <FolderCheck size={11} /> 自動存檔 Downloads
+                <FolderCheck size={11} /> 自動存檔 GenDownloads
               </span>
               <button
                 type="button"
                 onClick={() => void handleOpenSaveDir()}
                 className="btn-ghost h-7 px-2 text-[11px]"
-                title="在檔案總管開啟 Downloads 資料夾"
+                title="在檔案總管開啟 GenDownloads 資料夾"
               >
                 <FolderOpen size={12} /> 打開資料夾
               </button>
@@ -816,9 +816,9 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                       {active.saveStatus === 'saved' && (
                         <span
                           className="inline-flex items-center gap-1 text-emerald-300"
-                          title={active.savedFile ? `已存檔：${active.savedTarget ?? 'Downloads'}/${active.savedFile}` : `已自動存至 ${active.savedTarget ?? 'Downloads'}`}
+                          title={active.savedFile ? `已存檔：${active.savedTarget ?? 'GenDownloads'}/${active.savedFile}` : `已自動存至 ${active.savedTarget ?? 'GenDownloads'}`}
                         >
-                          <Check size={12} /> 已存至 {active.savedTarget ?? 'Downloads'}
+                          <Check size={12} /> 已存至 {active.savedTarget ?? 'GenDownloads'}
                         </span>
                       )}
                       {active.saveStatus === 'failed' && (

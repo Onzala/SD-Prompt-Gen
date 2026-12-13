@@ -41,7 +41,7 @@ const sanitizeBaseName = (raw: string): string => {
 };
 
 /**
- * 偵測目前是否連在本機 Vite 伺服器（支援免授權自動存檔至 Downloads/）。
+ * 偵測目前是否連在本機 Vite 伺服器（支援免授權自動存檔至 GenDownloads/）。
  * 在 GitHub Pages 等純靜態環境下會優雅降級並回傳 false。
  */
 export async function checkLocalSaveAvailable(): Promise<boolean> {
@@ -59,7 +59,7 @@ export async function checkLocalSaveAvailable(): Promise<boolean> {
 }
 
 /**
- * 將剛生成的圖片與參數文字透過本機 Vite middleware 直接寫入專案 Downloads/ 資料夾。
+ * 將剛生成的圖片與參數文字透過本機 Vite middleware 直接寫入專案 GenDownloads/ 資料夾。
  */
 export async function saveGeneratedResultToLocal(payload: LocalSavePayload): Promise<LocalSaveResult> {
   try {
@@ -89,7 +89,7 @@ export async function saveGeneratedResultToLocal(payload: LocalSavePayload): Pro
       status: 'saved',
       imageFile: data.imageFile,
       textFile: data.textFile ?? null,
-      targetName: 'Downloads',
+      targetName: 'GenDownloads',
     };
   } catch (err: unknown) {
     return {
@@ -100,7 +100,7 @@ export async function saveGeneratedResultToLocal(payload: LocalSavePayload): Pro
 }
 
 /**
- * 透過本機 Vite 伺服器開啟專案 Downloads 資料夾（Windows 檔案總管／macOS Finder／Linux 檔案管理員）。
+ * 透過本機 Vite 伺服器開啟專案 GenDownloads 資料夾（Windows 檔案總管／macOS Finder／Linux 檔案管理員）。
  */
 export async function openLocalDownloadsFolder(): Promise<boolean> {
   try {

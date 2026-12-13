@@ -81,20 +81,20 @@ const resolveUniqueBase = async (dir: string, base: string, ext: string, hasText
 
 /**
  * 本機自動存檔外掛：在 npm run dev / npm run preview 時提供 /api/local-save，
- * 將生成的圖片與參數文字直接寫入專案根目錄的 Downloads 資料夾（已被 .gitignore 排除）。
+ * 將生成的圖片與參數文字直接寫入專案根目錄的 GenDownloads 資料夾（已被 .gitignore 排除）。
  */
 const localAutoSavePlugin = (): Plugin => {
   const attachMiddleware = (
     middlewares: { use: (handler: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void },
     projectRoot: string,
   ) => {
-    const downloadsDir = path.resolve(projectRoot, 'Downloads');
+    const downloadsDir = path.resolve(projectRoot, 'GenDownloads');
 
     middlewares.use((req, res, next) => {
       const urlPath = (req.url ?? '').split('?')[0];
 
       if (urlPath === '/api/local-save/status' && req.method === 'GET') {
-        sendJson(res, 200, { ok: true, dir: 'Downloads' });
+        sendJson(res, 200, { ok: true, dir: 'GenDownloads' });
         return;
       }
 
@@ -162,7 +162,7 @@ const localAutoSavePlugin = (): Plugin => {
 
           const imageFile = `${uniqueBase}.${ext}`;
           const imagePath = path.resolve(downloadsDir, imageFile);
-          // 路徑安全防護：確保最終寫入位置嚴格位於 Downloads 資料夾內
+          // 路徑安全防護：確保最終寫入位置嚴格位於 GenDownloads 資料夾內
           if (!imagePath.startsWith(downloadsDir + path.sep)) {
             sendJson(res, 400, { ok: false, error: '非法的檔案路徑' });
             return;
