@@ -518,6 +518,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   // 記結果 id 而不是索引：背景完成的新圖會插到最前面
   const [viewerId, setViewerId] = useState<number | null>(null);
   const viewable = results.filter(r => r.image);
+  const showResultHistory = results.length > 0 || historyLoading || historyError || savedOffset !== null;
   const openViewer = (entry: ResultEntry) => {
     if (entry.image) setViewerId(entry.id);
   };
@@ -858,8 +859,9 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
               <AlertCircle size={14} className="mt-0.5 shrink-0 text-amber-400" /> {warning}
             </p>
           )}
+          <div className={showResultHistory ? 'grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_7rem] xl:grid-cols-[minmax(0,1fr)_9rem]' : undefined}>
           {active && (
-            <>
+            <div className="min-w-0 space-y-2">
               {active.fallbackFrom && (
                 <p className="text-[11px] text-emerald-300">{active.fallbackFrom} 暫時繁忙，已改用 {active.usedModel}。</p>
               )}
@@ -870,7 +872,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
               )}
               {active.image && (
                 <figure className="space-y-2">
-                  <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_96px]">
+                  <div className={characterImage ? 'grid gap-2 sm:max-lg:grid-cols-[minmax(0,1fr)_96px]' : undefined}>
                     <button type="button" onClick={() => openViewer(active)} title="點擊放大檢視"
                       className="group relative block w-full cursor-zoom-in overflow-hidden rounded-xl">
                       <img src={active.image} alt="生成的姿勢圖"
@@ -884,7 +886,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                       </span>
                     </button>
                     {characterImage && (
-                      <div className="hidden sm:block">
+                      <div className="hidden w-24 sm:block">
                         <p className="mb-1 text-[10px] text-slate-500">對照：A 角色圖</p>
                         <img src={characterImage} alt="角色圖對照" className="w-full rounded-lg bg-slate-950 object-contain" />
                       </div>
@@ -953,15 +955,17 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                 </figure>
               )}
               {active.text && <p className="whitespace-pre-wrap text-[11px] text-slate-400">{active.text}</p>}
-            </>
+            </div>
           )}
-          {results.length > 1 && (
-            <div>
-              <p className="mb-1 text-[11px] text-slate-500">生圖結果</p>
-              <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {showResultHistory && (
+            <aside aria-label="生圖縮圖" className="min-w-0 space-y-2 lg:sticky lg:top-2 lg:col-start-2 lg:row-start-1 lg:self-start">
+              <p className="text-[11px] text-slate-500">生圖結果</p>
+              {results.length > 0 && (
+              <div className="flex gap-1.5 overflow-x-auto pb-1 lg:grid lg:max-h-[min(55vh,32rem)] lg:grid-cols-2 lg:overflow-x-hidden lg:overflow-y-auto lg:pr-1">
                 {results.map(r => (
                   <button key={r.id} type="button" onClick={() => setActiveId(r.id)}
-                    className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border ${r.id === active?.id ? 'border-violet-400' : 'border-fg/[0.08] hover:border-fg/20'}`}
+                    className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border lg:aspect-square lg:h-auto lg:w-full ${r.id === active?.id ? 'border-violet-400' : 'border-fg/[0.08] hover:border-fg/20'}`}
+                    aria-pressed={r.id === active?.id}
                     aria-label={`檢視結果 ${new Date(r.id).toLocaleString('zh-TW')}`}>
                     {r.image
                       ? <img src={r.image} alt="" loading="lazy" className="h-full w-full object-cover" />
@@ -971,15 +975,17 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                   </button>
                 ))}
               </div>
-            </div>
+              )}
+              {historyLoading && <p role="status" className="text-xs text-slate-400">正在載入生圖歷史…</p>}
+              {historyError && <p role="alert" className="text-xs text-amber-300">無法載入 GenDownloads 的生圖歷史。</p>}
+              {savedOffset !== null && !historyLoading && (
+                <button type="button" className="btn-ghost h-8 lg:w-full" onClick={() => void loadHistoryPage(savedOffset)}>
+                  {historyError ? '重試載入歷史' : '載入更多舊圖'}
+                </button>
+              )}
+            </aside>
           )}
-          {historyLoading && <p role="status" className="text-xs text-slate-400">正在載入生圖歷史…</p>}
-          {historyError && <p role="alert" className="text-xs text-amber-300">無法載入 GenDownloads 的生圖歷史。</p>}
-          {savedOffset !== null && !historyLoading && (
-            <button type="button" className="btn-ghost h-8" onClick={() => void loadHistoryPage(savedOffset)}>
-              {historyError ? '重試載入歷史' : '載入更多舊圖'}
-            </button>
-          )}
+          </div>
         </div>
     </section>
     {viewerIndex >= 0 && (
