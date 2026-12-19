@@ -4,7 +4,7 @@ import {
   ARTIST_WEIGHT_MIN, ARTIST_WEIGHT_MAX, MAX_MIXED_ARTISTS,
 } from '../constants';
 import { ArtistPick, DanbooruArtist, PromptFormat } from '../types';
-import { Palette, Search, X, Check, Globe, Sparkles, ExternalLink, ShieldCheck, ChevronDown, ArrowUp, Copy } from 'lucide-react';
+import { Palette, Search, X, Check, Globe, Sparkles, ExternalLink, ShieldCheck, ChevronDown, ArrowUp, Copy, History } from 'lucide-react';
 import Popover from './Popover';
 
 interface ArtistSelectorProps {
@@ -15,6 +15,26 @@ interface ArtistSelectorProps {
 }
 
 const CATEGORIES = ['全部', '極致厚塗', '日系萌系', '賽博科幻', '唯美風景', '暗黑奇幻', ADULT_ARTIST_CATEGORY];
+
+// 常用畫師：記住用過的畫師組合（含權重），最近用的排前面
+const RECENT_TAB = '常用';
+const RECENT_STORAGE = 'sd_prompt_recent_artists';
+const MAX_RECENT = 10;
+
+const groupKey = (picks: ArtistPick[]) => picks.map(p => p.tag.toLowerCase()).sort().join('|');
+
+const loadRecent = (): ArtistPick[][] => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(RECENT_STORAGE) ?? '[]');
+    if (!Array.isArray(saved)) return [];
+    return saved
+      .filter((group): group is ArtistPick[] => Array.isArray(group) && group.length > 0 &&
+        group.every(p => typeof p?.tag === 'string' && Number.isFinite(p.weight)))
+      .slice(0, MAX_RECENT);
+  } catch {
+    return [];
+  }
+};
 
 const lookupArtist = (tag: string): DanbooruArtist => {
   const canonicalTag = resolveDanbooruTag(tag);
@@ -40,6 +60,25 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
   const [isSearchingOnline, setIsSearchingOnline] = useState(false);
   const triggerRef = useRef<HTMLDivElement>(null);
 
+  const [recent, setRecent] = useState<ArtistPick[][]>(loadRecent);
+  useEffect(() => {
+    try {
+      localStorage.setItem(RECENT_STORAGE, JSON.stringify(recent));
+    } catch { /* 無痕模式等情況可能無法寫入 */ }
+  }, [recent]);
+  // 關閉面板或開始生成時才記錄，避免把挑選途中的組合也存進去；相同畫師只留最新的權重
+  const wasOpen = useRef(false);
+  const wasDisabled = useRef(disabled);
+  useEffect(() => {
+    const finished = (wasOpen.current && !isOpen) || (!wasDisabled.current && disabled);
+    wasOpen.current = isOpen;
+    wasDisabled.current = disabled;
+    if (!finished || !selectedArtists.length) return;
+    const key = groupKey(selectedArtists);
+    setRecent(list => [selectedArtists, ...list.filter(group => groupKey(group) !== key)].slice(0, MAX_RECENT));
+  }, [isOpen, disabled, selectedArtists]);
+  const selectedKey = groupKey(selectedArtists);
+
   // 推薦名單：依風格分類與搜尋篩選，再依 Danbooru 作品數由多到少排序
   const filteredArtists = useMemo(() => {
     return DANBOORU_ARTISTS.filter(artist => {
@@ -55,6 +94,13 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
       return matchesCategory && matchesQuery;
     }).sort((a, b) => (b.postCount ?? 0) - (a.postCount ?? 0));
   }, [searchQuery, selectedCategory]);
+
+  const filteredRecent = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return q
+      ? recent.filter(group => group.some(p => p.tag.toLowerCase().includes(q) || lookupArtist(p.tag).name.toLowerCase().includes(q)))
+      : recent;
+  }, [recent, searchQuery]);
 
   // Live search directly querying Danbooru Category 1 (Artist) ordered by post count
   useEffect(() => {
@@ -296,16 +342,8 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
             <span className="shrink-0 font-mono font-semibold">{selectedArtists.length}/{MAX_MIXED_ARTISTS}</span>
           </div>
 
-          {/* Quick Notice about Danbooru tag accuracy */}
-          <div className="my-1.5 px-2.5 py-1.5 rounded-lg bg-violet-500/10 border border-violet-500/20 text-[11px] text-violet-200 flex items-center gap-2">
-            <ShieldCheck size={14} className="text-emerald-400 shrink-0" />
-            <span>
-              已確保精準抓取 Danbooru 官方標籤（例如 Krenz Cushart 規範標籤為 <strong className="font-mono text-fg underline">krenz</strong>）
-            </span>
-          </div>
-
           {/* Search bar */}
-          <div className="mb-2 relative">
+          <div className="my-2 relative">
             <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
             <input
               type="text"
@@ -327,7 +365,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
 
           {/* Category Tabs */}
           <div className="flex flex-wrap items-center gap-1.5 pb-2">
-            {CATEGORIES.map(cat => (
+            {[RECENT_TAB, ...CATEGORIES].map(cat => (
               <button
                 key={cat}
                 type="button"
@@ -338,7 +376,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
                     : 'bg-slate-800 text-slate-400 hover:bg-slate-700 hover:text-slate-200'
                 }`}
               >
-                {cat}
+                {cat === RECENT_TAB ? <span className="flex items-center gap-1"><History size={11} />{cat}（{recent.length}）</span> : cat}
               </button>
             ))}
           </div>
@@ -396,6 +434,46 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
                   })}
                 </div>
               </div>
+            )}
+
+            {/* 常用畫師：點一下套用整組 */}
+            {selectedCategory === RECENT_TAB && (
+              <>
+                <div className="px-1 text-[10px] text-slate-500">最近用過的畫師組合（最多 {MAX_RECENT} 組），點一下套用整組與權重</div>
+                {filteredRecent.map(group => {
+                  const key = groupKey(group);
+                  const isCurrent = key === selectedKey;
+                  return (
+                    <div
+                      key={key}
+                      className={`flex items-center gap-1 rounded-lg border pr-2 transition-all ${
+                        isCurrent
+                          ? 'border-fuchsia-500 bg-fuchsia-600/20'
+                          : 'border-fg/[0.06] bg-slate-800/50 hover:border-slate-600 hover:bg-slate-800'
+                      }`}
+                    >
+                      <button type="button" onClick={() => onArtistsChange(group)} aria-pressed={isCurrent} className="min-w-0 flex-1 p-2.5 text-left">
+                        <span className="block text-xs font-semibold text-slate-100">{group.map(p => lookupArtist(p.tag).name).join(' ＋ ')}</span>
+                        <span className="mt-1 block break-all font-mono text-[11px] text-fuchsia-300">{formatArtistMix(group, format)}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRecent(list => list.filter(item => groupKey(item) !== key))}
+                        className="shrink-0 rounded p-1 text-slate-400 hover:bg-fg/[0.06] hover:text-rose-400"
+                        title="從常用移除"
+                        aria-label={`從常用移除 ${group.map(p => p.tag).join('、')}`}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  );
+                })}
+                {filteredRecent.length === 0 && (
+                  <p className="py-6 text-center text-xs text-slate-500">
+                    {recent.length ? '常用裡沒有符合的畫師' : '還沒有紀錄，選過的畫師會自動出現在這裡'}
+                  </p>
+                )}
+              </>
             )}
 
             {/* Curated 100% verified artist list */}
@@ -465,7 +543,7 @@ const ArtistSelector: React.FC<ArtistSelectorProps> = ({
               );
             })}
 
-            {filteredArtists.length === 0 && liveResults.length === 0 && (
+            {selectedCategory !== RECENT_TAB && filteredArtists.length === 0 && liveResults.length === 0 && (
               <div className="text-center py-6 text-slate-500 text-xs">
                 {isSearchingOnline ? (
                   <div className="flex items-center justify-center gap-2 text-fuchsia-400">
