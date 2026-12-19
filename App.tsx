@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Sparkles, Send, History as HistoryIcon, Lightbulb, Square, RefreshCw, AlertCircle, CheckCircle2,
   KeyRound, ShieldAlert, Palette, X, Wand2, ArrowUpRight, Images, ChevronRight, Wand, ImageIcon,
@@ -24,9 +24,12 @@ import {
 } from './services/promptTemplates';
 import { preparePoseWearReference, type SelectedPoseWearReference } from './services/posewear';
 import { useTheme } from './hooks/useTheme';
-import { checkLocalHistoryAvailable, updateLocalPromptHistory, type PromptHistoryChange } from './services/localHistory';
+import { checkLocalHistoryAvailable, MAX_PROMPT_HISTORY, updateLocalPromptHistory, type PromptHistoryChange } from './services/localHistory';
+import { syncDirectoryPromptHistory } from './services/directoryHistory';
+import type { DirectoryHandleWithPermission } from './services/localSaveService';
 
 const STYLE_STORAGE = 'sd_prompt_styles_selected';
+const SYNCED_HISTORY_STORAGE = 'sd_prompt_history_synced';
 const STOPPED_MESSAGE = '已停止生成。';
 
 const App: React.FC = () => {
@@ -63,6 +66,16 @@ const App: React.FC = () => {
   const initialHistory = useRef(history);
   const historyWrites = useRef<Promise<void>>(Promise.resolve());
   const historyVersion = useRef(0);
+  // 線上版：已授權的存檔資料夾，提示詞歷史與其中的 prompt-history.json 同步
+  const historyRef = useRef(history);
+  const historyDir = useRef<DirectoryHandleWithPermission | null>(null);
+  const syncedHistoryIds = useRef<Set<string> | null>(null);
+  if (!syncedHistoryIds.current) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SYNCED_HISTORY_STORAGE) ?? '[]');
+      syncedHistoryIds.current = new Set(Array.isArray(saved) ? saved : []);
+    } catch { syncedHistoryIds.current = new Set(); }
+  }
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isStatsOpen, setIsStatsOpen] = useState(false);
 
@@ -92,27 +105,62 @@ const App: React.FC = () => {
     historyWrites.current = historyWrites.current.then(async () => {
       if (!active || !await checkLocalHistoryAvailable()) return;
       const entries = await updateLocalPromptHistory({ action: 'initialize', entries: initialHistory.current });
-      if (active && entries && historyVersion.current === 0) setHistory(entries);
+      if (active && entries && historyVersion.current === 0) commitHistory(entries);
     }).catch(() => { if (active) setError('無法載入 GenDownloads 的提示詞歷史。'); });
     return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    try { localStorage.setItem('sd_prompt_history', JSON.stringify(history)); }
+    try {
+      localStorage.setItem('sd_prompt_history', JSON.stringify(history));
+      localStorage.setItem(SYNCED_HISTORY_STORAGE, JSON.stringify([...syncedHistoryIds.current!]));
+    }
     catch { /* The local disk history can still be used if browser storage is unavailable. */ }
   }, [history]);
 
+  // ref 與 state 一起更新，排隊中的同步才不會讀到舊資料
+  const commitHistory = (entries: HistoryItem[]) => {
+    historyRef.current = entries;
+    setHistory(entries);
+  };
+
+  const syncHistoryWithDirectory = async () => {
+    const dir = historyDir.current;
+    if (!dir) return;
+    const before = historyRef.current;
+    const merged = await syncDirectoryPromptHistory(dir, before, syncedHistoryIds.current!);
+    if (historyDir.current !== dir) return;
+    // 同步途中又有變更時，只套用資料夾帶來的差異，保留剛才的變更（下一輪同步會寫入）
+    const beforeIds = new Set(before.map(entry => entry.id));
+    const mergedIds = new Set(merged.map(entry => entry.id));
+    const next = historyRef.current === before ? merged : [
+      ...historyRef.current.filter(entry => !beforeIds.has(entry.id) || mergedIds.has(entry.id)),
+      ...merged.filter(entry => !beforeIds.has(entry.id)),
+    ].sort((a, b) => b.timestamp - a.timestamp);
+    syncedHistoryIds.current = mergedIds;
+    commitHistory(next);
+  };
+
+  // 資料夾就緒、更換或停用時呼叫；picked 表示使用者剛重新選取，要當作第一次同步
+  const handleHistoryDirectory = useCallback((dir: DirectoryHandleWithPermission | null, picked: boolean) => {
+    historyDir.current = dir;
+    if (picked || !dir) syncedHistoryIds.current = new Set();
+    if (!dir) return;
+    historyWrites.current = historyWrites.current.then(async () => {
+      if (!await checkLocalHistoryAvailable()) await syncHistoryWithDirectory();
+    }).catch(() => setError(`無法讀取「${dir.name}」裡的提示詞歷史。瀏覽器仍保留原有紀錄。`));
+  }, []);
+
   const changeHistory = (change: Exclude<PromptHistoryChange, { action: 'initialize' }>) => {
     const version = ++historyVersion.current;
-    setHistory(previous => {
-      if (change.action === 'add') return [change.entry, ...previous].slice(0, 50);
-      if (change.action === 'delete') return previous.filter(entry => entry.id !== change.id);
-      return [];
-    });
+    const previous = historyRef.current;
+    commitHistory(change.action === 'add' ? [change.entry, ...previous].slice(0, MAX_PROMPT_HISTORY)
+      : change.action === 'delete' ? previous.filter(entry => entry.id !== change.id)
+      : []);
     historyWrites.current = historyWrites.current.then(async () => {
-      if (!await checkLocalHistoryAvailable()) return;
+      if (!await checkLocalHistoryAvailable()) return syncHistoryWithDirectory();
       const entries = await updateLocalPromptHistory(change);
-      if (entries && historyVersion.current === version) setHistory(entries);
+      if (entries && historyVersion.current === version) commitHistory(entries);
     }).catch(() => setError('無法更新 GenDownloads 的提示詞歷史。瀏覽器仍保留這次的紀錄。'));
   };
 
@@ -568,6 +616,7 @@ const App: React.FC = () => {
             if (!enabled) setPoseWearReferences(current => current.filter(entry => !entry.reference.adult));
           }}
           naiImport={naiImport}
+          onHistoryDirectory={handleHistoryDirectory}
         />
       </div>
 

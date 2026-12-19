@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-import type { ImageHistoryMetadata, PromptHistoryChange, SavedImageHistory } from './services/localHistory';
+import { MAX_PROMPT_HISTORY, type ImageHistoryMetadata, type PromptHistoryChange, type SavedImageHistory } from './services/localHistory';
 import type { HistoryItem } from './types';
 
 // 單次自動存檔請求上限（50 MB，足以容納高解析度 PNG base64）
@@ -199,7 +199,7 @@ const localAutoSavePlugin = (): Plugin => {
               } else {
                 throw Object.assign(new Error('無效的歷史紀錄操作'), { statusCode: 400 });
               }
-              entries = entries.slice(0, 50);
+              entries = entries.slice(0, MAX_PROMPT_HISTORY);
               await fs.mkdir(downloadsDir, { recursive: true });
               const temp = `${file}.${process.pid}.tmp`;
               await fs.writeFile(temp, JSON.stringify(entries, null, 2));

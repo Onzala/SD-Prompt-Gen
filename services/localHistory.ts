@@ -1,6 +1,9 @@
 import type { HistoryItem } from '../types';
 import type { NaiFormParams } from '../components/NovelAIStudio';
 
+/** 提示詞歷史保留筆數（vite.config.ts 的本機存檔也用同一個上限） */
+export const MAX_PROMPT_HISTORY = 200;
+
 export type PromptHistoryChange =
   | { action: 'initialize'; entries: HistoryItem[] }
   | { action: 'add'; entry: HistoryItem }

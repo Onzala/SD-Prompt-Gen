@@ -283,6 +283,13 @@ export async function saveGeneratedResultToDirectory(
     const uniqueBase = await resolveUniqueDirBase(dir, safeBase, ext, infoText.length > 0);
 
     const imageFile = `${uniqueBase}.${ext}`;
+    if (payload.history) {
+      const { id, usedModel, seed, text, naiParams } = payload.history;
+      const writeJson = (name: string, data: unknown) =>
+        writeBlobToDir(dir, name, new Blob([JSON.stringify(data)], { type: 'application/json' }));
+      if (naiParams) await writeJson(`${uniqueBase}.params.json`, naiParams);
+      await writeJson(`${uniqueBase}.json`, { id, usedModel, seed, text, hasNaiParams: !!naiParams });
+    }
     await writeBlobToDir(dir, imageFile, new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mime }));
 
     let textFile: string | null = null;

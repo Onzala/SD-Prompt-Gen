@@ -18,6 +18,7 @@ import {
   saveGeneratedResultToDirectory, saveGeneratedResultToLocal, type DirectoryHandleWithPermission,
 } from '../services/localSaveService';
 import { checkLocalHistoryAvailable, loadSavedImageHistory, loadSavedNaiParams, readResultImage, resultImageDataUrl, savedImageUrl } from '../services/localHistory';
+import { loadDirectoryImageHistory, loadDirectoryNaiParams } from '../services/directoryHistory';
 import { preparePoseWearReference, referenceName, type SelectedPoseWearReference } from '../services/posewear';
 import {
   ASPECT_RATIOS, IMAGE_MODELS, MAX_STYLE_REFS, analyzeArtStyle, fileToScaledDataUrl, generatePoseImage, restyleImage,
@@ -34,6 +35,7 @@ interface Props {
   showAdult: boolean;
   onShowAdultChange: (enabled: boolean) => void;
   naiImport?: NaiImportRequest | null;
+  onHistoryDirectory: (dir: DirectoryHandleWithPermission | null, picked: boolean) => void;
 }
 
 type SaveStatus = 'saving' | 'saved' | 'failed' | 'unavailable';
@@ -45,6 +47,7 @@ interface ResultEntry extends PoseEditResult {
   seed?: number;
   naiParams?: NaiFormParams; // NovelAI 生成當時的設定，供回填
   hasNaiParams?: boolean;
+  fromDirectory?: boolean; // 線上版從授權資料夾讀回的舊圖
   saveStatus?: SaveStatus;
   savedFile?: string;
   savedTarget?: string;
@@ -94,7 +97,7 @@ function StyleRefs({ images, onChange, disabled }: { images: string[]; onChange:
   );
 }
 
-export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowAdultChange, naiImport }: Props) {
+export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowAdultChange, naiImport, onHistoryDirectory }: Props) {
   const [characterImage, setCharacterImage] = useState<string | null>(null);
   const [styleRefs, setStyleRefs] = useState<string[]>([]);
   const [styleDescription, setStyleDescription] = useState('');
@@ -115,6 +118,8 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState(false);
   const historyRequest = useRef(false);
+  const historySource = useRef<DirectoryHandleWithPermission | null>(null);
+  const pickedDir = useRef(false);
   const lastResultId = useRef(0);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [engine, setEngine] = useState<Engine>('gemini');
@@ -139,30 +144,38 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const loadHistoryPage = useCallback(async (offset: number) => {
     if (historyRequest.current) return;
     historyRequest.current = true;
+    const dir = historySource.current;
     setSavedOffset(offset);
     setHistoryLoading(true);
     setHistoryError(false);
     try {
-      const { entries, next } = await loadSavedImageHistory(offset);
-      if (!mountedRef.current) return;
+      const { entries, next } = dir
+        ? await loadDirectoryImageHistory(dir, offset)
+        : await loadSavedImageHistory(offset).then(page => ({
+          ...page, entries: page.entries.map(entry => ({ ...entry, image: savedImageUrl(entry.file) })),
+        }));
+      if (!mountedRef.current || historySource.current !== dir) return;
       setResults(previous => {
         const ids = new Set(previous.map(result => result.id));
         const files = new Set(previous.map(result => result.savedFile));
         const restored: ResultEntry[] = entries.filter(entry => !ids.has(entry.id) && !files.has(entry.file)).map(entry => ({
           ...entry,
-          image: savedImageUrl(entry.file),
+          fromDirectory: !!dir,
           saveStatus: 'saved',
           savedFile: entry.file,
-          savedTarget: 'GenDownloads',
+          savedTarget: dir?.name ?? 'GenDownloads',
         }));
         return [...previous, ...restored];
       });
       setSavedOffset(next);
     } catch {
-      if (mountedRef.current) setHistoryError(true);
+      if (mountedRef.current && historySource.current === dir) setHistoryError(true);
     } finally {
-      historyRequest.current = false;
-      if (mountedRef.current) setHistoryLoading(false);
+      // 讀取途中換了資料夾，就由新資料夾的讀取接手狀態
+      if (historySource.current === dir) {
+        historyRequest.current = false;
+        if (mountedRef.current) setHistoryLoading(false);
+      }
     }
   }, []);
 
@@ -194,10 +207,30 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     };
   }, [fsPickerSupported]);
 
+  // 線上版：資料夾可用後讀回舊圖與提示詞歷史；更換或停用時先移除上一個資料夾的舊圖
+  useEffect(() => {
+    if (localSaveAvailable !== false) return;
+    const dir = dirStatus === 'ready' ? dirHandle : null;
+    if (historySource.current === dir) return;
+    historySource.current = dir;
+    historyRequest.current = false;
+    setResults(previous => previous.filter(entry => !entry.fromDirectory));
+    setSavedOffset(null);
+    setHistoryLoading(false);
+    setHistoryError(false);
+    onHistoryDirectory(dir, pickedDir.current);
+    pickedDir.current = false;
+    if (dir) void loadHistoryPage(0);
+  }, [localSaveAvailable, dirHandle, dirStatus, loadHistoryPage, onHistoryDirectory]);
+
+  const loadEntryParams = (file: string) =>
+    historySource.current ? loadDirectoryNaiParams(historySource.current, file) : loadSavedNaiParams(file);
+
   const handlePickSaveDir = async () => {
     try {
       const handle = await pickAutoSaveDirectory();
       if (!handle || !mountedRef.current) return;
+      pickedDir.current = true;
       setDirHandle(handle);
       setDirStatus('ready');
       setWarning(null);
@@ -293,6 +326,13 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
       baseName: fileBase(entry),
       imageDataUrl: entry.image,
       infoText: entryInfoText(entry),
+      history: {
+        id: entry.id,
+        usedModel: entry.usedModel,
+        seed: entry.seed,
+        text: entry.text,
+        naiParams: entry.naiParams,
+      },
     };
     const activeDir = dirHandleRef.current;
     const useDirApi = localSaveAvailable === false && !!activeDir && (dirStatusRef.current === 'ready' || allowPermissionPrompt);
@@ -311,16 +351,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
       return;
     }
 
-    const res = await saveGeneratedResultToLocal({
-      ...payload,
-      history: {
-        id: entry.id,
-        usedModel: entry.usedModel,
-        seed: entry.seed,
-        text: entry.text,
-        naiParams: entry.naiParams,
-      },
-    });
+    const res = await saveGeneratedResultToLocal(payload);
     if (!mountedRef.current) return;
     if (res.status === 'saved') {
       setLocalSaveAvailable(true);
@@ -449,7 +480,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
   const handleRestore = async (full: boolean) => {
     if (!active) return;
     try {
-      const params = active.naiParams ?? (active.hasNaiParams && active.savedFile ? await loadSavedNaiParams(active.savedFile) : undefined);
+      const params = active.naiParams ?? (active.hasNaiParams && active.savedFile ? await loadEntryParams(active.savedFile) : undefined);
       if (!params) return;
       setEngine('novelai');
       setRestoreRequest({ params, full, nonce: Date.now() });
@@ -464,7 +495,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
     const { image, usedModel, text, seed, naiParams, hasNaiParams, savedFile } = active;
     if (!getNovelAIToken()) return setError('放大需要 NovelAI token，請先到 NovelAI 分頁填入 Persistent API Token。');
     enqueueNai(`放大 ${UPSCALE_FACTOR}× · ${usedModel}`, async signal => {
-      const params = naiParams ?? (hasNaiParams && savedFile ? await loadSavedNaiParams(savedFile) : undefined);
+      const params = naiParams ?? (hasNaiParams && savedFile ? await loadEntryParams(savedFile) : undefined);
       const upscaled = await upscaleNovelAIImage({ token: getNovelAIToken(), image: await resultImageDataUrl(image), signal });
       recordNaiUpscale(upscaleCost); // 已扣 Anlas，即使這時按了停止也要記
       if (signal.aborted) return;
@@ -770,9 +801,9 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
                 type="button"
                 onClick={() => void handleRestoreSaveDir()}
                 className="chip border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
-                title={`瀏覽器重開後需重新授權一次即可自動存檔至「${dirHandle.name}」`}
+                title={`瀏覽器重開後需重新授權一次，即可讀回「${dirHandle.name}」的舊圖並繼續自動存檔`}
               >
-                <FolderCheck size={11} /> 授權自動存檔（{dirHandle.name}）
+                <FolderCheck size={11} /> 授權讀取與存檔（{dirHandle.name}）
               </button>
               <button
                 type="button"
@@ -790,7 +821,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
               type="button"
               onClick={() => void handlePickSaveDir()}
               className="btn-ghost h-7 px-2 text-[11px]"
-              title="選取本機資料夾（Chrome／Edge 支援），之後每次生圖直接自動存進該資料夾"
+              title="選取本機資料夾（Chrome／Edge 支援），會讀回裡面的舊圖與提示詞歷史，之後每次生圖也自動存進該資料夾"
             >
               <FolderPlus size={12} /> 設定自動存檔資料夾
             </button>
@@ -977,7 +1008,7 @@ export default function PoseEditor({ hasApiKey, onNeedApiKey, showAdult, onShowA
               </div>
               )}
               {historyLoading && <p role="status" className="text-xs text-slate-400">正在載入生圖歷史…</p>}
-              {historyError && <p role="alert" className="text-xs text-amber-300">無法載入 GenDownloads 的生圖歷史。</p>}
+              {historyError && <p role="alert" className="text-xs text-amber-300">無法載入{dirHandle ? `「${dirHandle.name}」` : ' GenDownloads '}的生圖歷史。</p>}
               {savedOffset !== null && !historyLoading && (
                 <button type="button" className="btn-ghost h-8 lg:w-full" onClick={() => void loadHistoryPage(savedOffset)}>
                   {historyError ? '重試載入歷史' : '載入更多舊圖'}
