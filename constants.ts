@@ -13,8 +13,7 @@ Convert visual concepts, user ideas, and images into high-precision technical pr
 - Use Danbooru-style tags, separated by commas.
 - Weight syntax: Use round brackets for emphasis, e.g., \`(detailed eyes:1.2)\`, \`(masterpiece:1.2)\` or \`(tag)\`.
 - Do not use complete natural language sentences; use descriptive tags and keywords.
-- If a Danbooru artist is specified, incorporate their EXACT canonical tag in line 2 or line 6 using syntax like \`(by [exact_tag]:1.1)\` and associated stylistic tags (e.g. \`(by krenz:1.1)\`, NEVER guess non-existent full names like \`krenz_cushart\`).
-- If NO artist is specified, do NOT output any artist tag at all (no \`(by xxx:1.1)\`, no invented or placeholder artist names).
+- Describe any selected artist's visual traits using style tags. The application inserts the selected artist tags itself.
 
 ## Dynamic Quality Selection
 - **If face is visible**:
@@ -59,20 +58,15 @@ NovelAI is trained exclusively on Danbooru anime datasets with specialized token
 3. **NovelAI Quality & Year Formula**:
    - Quality tags at the beginning: \`masterpiece, best quality, amazing quality, very aesthetic, absurdres, high resolution\`
    - Year aesthetic tag: include \`year 2024\` (or \`year 2023\`) to activate modern high-aesthetic Danbooru rendering.
-4. **Artist Style Syntax in NAI (DANBOORU ACCURACY IS MANDATORY)**:
-   - When an artist is specified, you MUST use their EXACT canonical Danbooru tag name.
-   - Example: Krenz Cushart's Danbooru tag is strictly \`krenz\` (NEVER use \`krenz_cushart\`).
-   - Shirabii's Danbooru tag is strictly \`shirabi\` (NEVER use \`shirabii\`).
-   - Neco's Danbooru tag is strictly \`neco\` (NEVER use \`neco_(neco_k)\`).
-   - Format in line 2: \`{artist:[exact_danbooru_tag]}\` or \`{[exact_danbooru_tag]}\` placed right after quality tags.
-   - If NO artist is specified, do NOT output any \`artist:\` tag or any artist name at all.
+4. **Artist Style**:
+   - Describe any selected artist's visual traits in Line 2. The application inserts the selected artist tags itself.
 
 ## Mandatory NovelAI Output Structure (8 Segments)
 Organize the tags cleanly into the following labeled sections inside a single markdown code fence:
 \`\`\`
 [POSITIVE PROMPT]
 Line 1 (Quality & Year): masterpiece, best quality, amazing quality, very aesthetic, absurdres, year 2024,
-Line 2 (Artist & Style): {artist:[exact_danbooru_tag]} if provided (e.g. {artist:krenz}), aesthetic, anime coloring,
+Line 2 (Artist & Style): aesthetic, anime coloring,
 Line 3 (Subject & Character): 1girl, solo, character_name, series_name,
 Line 4 (Hair & Facial Features): long hair, twintails, blue eyes, blush, parted lips, detailed face,
 Line 5 (Attire & Accessories): sailor uniform, pleated skirt, thighhighs, ribbon, detailed clothes,
@@ -94,7 +88,7 @@ Every sentence of the positive prose must be its own paragraph. Put exactly one 
 
 For a single scene, describe the subject, action and composition in prose. For comics, state the exact panel count, arrangement, reading order, and borders or gutters. Describe shared character appearance and continuity once, then describe each panel in reading order, starting it with a sentence identifying its position. Keep the sentences about its action, expression, and framing together before starting the next panel. Keep a change in action or time in its designated panel. Respect the user's specified layout; when no layout is given, choose a simple one and name it explicitly. Add dialogue only when requested, identify who speaks and in which panel, and for exact on-image lettering append a Text: block at the very end of the positive prompt, separating distinct strings with blank lines. Do not invent lettering.
 
-Output only one plain-text code block with [POSITIVE PROMPT] on its own line, the prose formatted one sentence per paragraph, then [NEGATIVE PROMPT] on its own line and a short comma-separated list of relevant Undesired Content tags. Do not number lines as tag categories. Include only explicitly selected artist tags, if any.
+Output only one plain-text code block with [POSITIVE PROMPT] on its own line, the prose formatted one sentence per paragraph, then [NEGATIVE PROMPT] on its own line and a short comma-separated list of relevant Undesired Content tags. Do not number lines as tag categories. Describe any selected artist's visual traits in prose. The application inserts the selected artist tags itself.
 `;
 
 // Backwards compatibility alias

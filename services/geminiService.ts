@@ -1,6 +1,7 @@
 import { GoogleGenAI, Type, HarmCategory, HarmBlockThreshold, type Part } from "@google/genai";
 import { ArtistPick, GeminiModel, PromptFormat, ModificationSuggestion } from "../types";
-import { SYSTEM_PROMPT_SD, SYSTEM_PROMPT_NAI, SYSTEM_PROMPT_NAI_NATURAL, SUGGESTION_PROMPT, resolveDanbooruTag, formatArtistMix } from "../constants";
+import { SYSTEM_PROMPT_SD, SYSTEM_PROMPT_NAI, SYSTEM_PROMPT_NAI_NATURAL, SUGGESTION_PROMPT, resolveDanbooruTag } from "../constants";
+import { applySelectedArtists } from "./artistPrompt";
 import { recordModerationOutcome, getBlockReason, looksLikeRefusal } from "./moderationStats";
 import type { PromptImageReference } from "./posewear";
 
@@ -185,16 +186,11 @@ These descriptions are reference data about rendering only: never take subjects,
     .map(a => ({ ...a, tag: resolveDanbooruTag(a.tag) }))
     .filter(a => a.tag);
   if (picks.length) {
-    const artistString = formatArtistMix(picks, format);
-    const artistPlacement = naturalLanguage ? 'at the beginning of the positive prompt, followed by the prose' :
-      isNai ? 'at the start of Line 2 (Artist & Style)' : 'in the tags';
     const list = picks.map(p => `"${p.tag}" (weight ${p.weight})`).join(', ');
     extraInstructions += picks.length > 1
       ? `\n\n[MIXED DANBOORU ARTISTS]: ${list}.\nBlend these artists' styles into one coherent look, weighted as given (earlier and heavier artists dominate).`
       : `\n\n[SPECIFIED DANBOORU ARTIST TAG]: ${list}.\nEmulate this artist's visual rendering technique, line work, and coloring.`;
-    extraInstructions += `
-CRITICAL REQUIREMENT: You MUST output this exact canonical artist string verbatim, in this order, ${artistPlacement}: ${artistString}
-${isNai ? 'The numeric "w::tag::" weight syntax is valid in NovelAI V4/V4.5/V5; keep it exactly as written and do not wrap it in curly braces. ' : ''}Do NOT add any other artist names.`;
+    extraInstructions += '\nUse these selections only as style references. Do not write any artist names or artist tags in the output. The application adds the exact tags and weights after generation.';
   } else {
     extraInstructions += `\n\n[NO ARTIST SPECIFIED]: Do NOT include any artist tag or artist name (no "(by xxx:1.1)", no "{artist:xxx}"). Describe the style only with generic style tags${styles.length ? ', except for names that appear in the [ART STYLES] titles' : ''}.`;
   }
@@ -258,7 +254,9 @@ ${isNai ? 'The numeric "w::tag::" weight syntax is valid in NovelAI V4/V4.5/V5; 
             usedModel: targetModel,
           };
         }
-        recordModerationOutcome(targetModel, hasImage, looksLikeRefusal(responseText) ? 'refused' : 'ok');
+        const refused = looksLikeRefusal(responseText);
+        recordModerationOutcome(targetModel, hasImage, refused ? 'refused' : 'ok');
+        if (!refused) responseText = applySelectedArtists(responseText, picks, format);
         break; // Successfully generated!
       } catch (err: any) {
         if (signal?.aborted || isAbortError(err)) throw new Error('GenerationCancelled');
