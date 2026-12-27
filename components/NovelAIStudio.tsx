@@ -6,7 +6,6 @@ import {
 import ImageSlot from './ImageSlot';
 import type { NaiImportRequest } from '../types';
 import PoseWearLibrary from './PoseWearLibrary';
-import StylePicker from './StylePicker';
 import NaiSyntaxGuide from './NaiSyntaxGuide';
 import NaiUsageModal from './NaiUsageModal';
 import { recordNaiUsage } from '../services/naiUsage';
@@ -635,18 +634,6 @@ export default function NovelAIStudio({ hasApiKey, onNeedApiKey, showAdult, onSh
             </select>
           </label>
         </div>
-      </div>
-
-      {/* 圖庫風格 */}
-      <div className="space-y-2">
-        <StylePicker selected={styles} onChange={setStyles} disabled={loading} />
-        {styles.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-            <Segmented label="風格詞長度" value={styleDetail} disabled={loading}
-              options={[{ id: 'full', label: '完整' }, { id: 'short', label: '精簡' }]} onChange={setStyleDetail} />
-            生成時自動接在 Prompt 後面；風格蓋過內容時改用精簡
-          </div>
-        )}
       </div>
 
       <div>

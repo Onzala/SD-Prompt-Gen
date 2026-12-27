@@ -4,7 +4,8 @@ import {
   KeyRound, ShieldAlert, Palette, X, Wand2, ArrowUpRight, Images, ChevronRight, Wand, ImageIcon,
 } from 'lucide-react';
 import { ArtistPick, GeminiModel, PromptFormat, HistoryItem, ModificationSuggestion, type NaiImportRequest } from './types';
-import { generateSDPrompt, getRefinementSuggestions, getStoredApiKey, setStoredApiKey } from './services/geminiService';
+import { generateSDPrompt, getRefinementSuggestions, getStoredApiKey, refineGeneratedPrompt, setStoredApiKey } from './services/geminiService';
+import { looksLikeRefusal } from './services/moderationStats';
 import ModelSelector from './components/ModelSelector';
 import FormatSelector from './components/FormatSelector';
 import ArtistSelector from './components/ArtistSelector';
@@ -51,6 +52,9 @@ const App: React.FC = () => {
   const [showAdultReferences, setShowAdultReferences] = useState(false);
   const [generatedContent, setGeneratedContent] = useState('');
   const [generatedFormat, setGeneratedFormat] = useState(PromptFormat.SD);
+  const [refinementText, setRefinementText] = useState('');
+  const [refining, setRefining] = useState(false);
+  const [refinementMessage, setRefinementMessage] = useState('');
   const [suggestions, setSuggestions] = useState<ModificationSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
@@ -182,6 +186,10 @@ const App: React.FC = () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
+      if (refining) {
+        setRefining(false);
+        return;
+      }
       setLoading(false);
       setLoadingSuggestions(false);
       setError(STOPPED_MESSAGE);
@@ -204,6 +212,8 @@ const App: React.FC = () => {
     setError(null);
     setNotice(null);
     setSuggestions([]);
+    setRefinementText('');
+    setRefinementMessage('');
     revealOutput();
 
     // 初始化 AbortController
@@ -297,6 +307,48 @@ const App: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const canRefine = Boolean(generatedContent.trim()) &&
+    !/^【(?:安全性警告|無回應)】/.test(generatedContent) && !looksLikeRefusal(generatedContent);
+
+  const handleRefine = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const instruction = refinementText.trim();
+    if (!instruction || !canRefine || abortControllerRef.current) return;
+    if (!apiKey) {
+      setIsApiKeyOpen(true);
+      return;
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setRefining(true);
+    setRefinementMessage('');
+    try {
+      const { content, usedModel } = await refineGeneratedPrompt(generatedContent, instruction, model, generatedFormat, controller.signal);
+      if (controller.signal.aborted) return;
+      if (content === generatedContent) {
+        setRefinementMessage('找不到可修改的片段，請說明想改哪個項目，以及要改成什麼。');
+        return;
+      }
+      const previous = history.find(item => item.generatedContent === generatedContent && (item.format ?? PromptFormat.SD) === generatedFormat);
+      const timestamp = Date.now();
+      changeHistory({ action: 'add', entry: {
+        inputText, hasImage: false, ...previous,
+        id: timestamp.toString(), timestamp, generatedContent: content, model: usedModel, format: generatedFormat,
+      } });
+      setGeneratedContent(content);
+      setSuggestions([]);
+      setRefinementText('');
+      setRefinementMessage('已套用微調。');
+    } catch (error) {
+      if (!controller.signal.aborted) setRefinementMessage(error instanceof Error ? error.message : '微調失敗，請再試一次。');
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+        setRefining(false);
+      }
+    }
+  };
+
   const handleApplySuggestion = (suggestion: ModificationSuggestion) => {
     const newText = `基於目前結果，進行以下修改：${suggestion.action}\n\n原始需求：${inputText}`;
     setInputText(newText);
@@ -304,6 +356,7 @@ const App: React.FC = () => {
   };
 
   const handleChatSubmit = () => {
+    if (refining) return;
     if (loading) {
       handleStop();
     } else if (inputText.trim() || selectedImage || hasArtist || poseWearReferences.length) {
@@ -312,7 +365,7 @@ const App: React.FC = () => {
   };
 
   // 判斷按鈕是否應該禁用
-  const isSendDisabled = !loading && !inputText.trim() && !selectedImage && !hasArtist && !poseWearReferences.length;
+  const isSendDisabled = refining || (!loading && !inputText.trim() && !selectedImage && !hasArtist && !poseWearReferences.length);
   const isNai = format !== PromptFormat.SD;
 
   const templateHint = activeTemplates.find(t => t.hint)?.hint;
@@ -572,6 +625,28 @@ const App: React.FC = () => {
             <OutputDisplay content={generatedContent} loading={loading} format={loading || !generatedContent ? format : generatedFormat} onSendToNovelAI={handleSendToNovelAI} />
           </div>
 
+          {canRefine && (
+            <form className="card shrink-0 space-y-2 p-4" onSubmit={handleRefine}>
+              <label htmlFor="prompt-refinement" className="card-title">細部微調</label>
+              <div className="flex items-end gap-2">
+                <textarea
+                  id="prompt-refinement"
+                  className="input min-w-0 flex-1 resize-y"
+                  rows={2}
+                  value={refinementText}
+                  onChange={event => setRefinementText(event.target.value)}
+                  placeholder="例如：只把帽子改成深藍色"
+                  disabled={loading || refining}
+                />
+                {refining
+                  ? <button type="button" className="btn shrink-0" onClick={handleStop}>取消微調</button>
+                  : <button type="submit" className="btn-primary shrink-0" disabled={loading || !refinementText.trim()}><Send size={14} />套用微調</button>}
+              </div>
+              {refining && <p role="status" className="text-xs text-slate-400">正在微調…</p>}
+              {refinementMessage && <p role="status" className="text-xs text-slate-400">{refinementMessage}</p>}
+            </form>
+          )}
+
           {/* AI 建議 */}
           {(suggestions.length > 0 || loadingSuggestions) && (
             <section className="card shrink-0 p-4" aria-labelledby="suggest-title">
@@ -588,7 +663,7 @@ const App: React.FC = () => {
                       key={idx}
                       type="button"
                       onClick={() => handleApplySuggestion(s)}
-                      disabled={loading}
+                      disabled={loading || refining}
                       className="group flex flex-col gap-1 rounded-xl border border-fg/[0.06] bg-fg/[0.02] p-3 text-left transition-all hover:border-violet-500/40 hover:bg-violet-500/[0.06] disabled:opacity-50"
                     >
                       <span className="flex items-center justify-between gap-1 text-xs font-semibold text-slate-100 group-hover:text-violet-200">
@@ -647,7 +722,9 @@ const App: React.FC = () => {
         history={history}
           onSelect={(item) => {
             setMode('prompt');
-            if (loading) handleStop();
+            if (abortControllerRef.current) handleStop();
+            setRefinementText('');
+            setRefinementMessage('');
             setInputText(item.inputText);
             setModel(item.model);
             setFormat(item.format ?? PromptFormat.SD);
